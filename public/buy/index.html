@@ -68,7 +68,10 @@
     #buy-countdown .cd-join-check{display:flex;gap:9px;align-items:flex-start;margin:12px 2px 0;cursor:pointer;
       font-family:var(--mono);font-size:12px;letter-spacing:.3px;color:rgba(232,217,181,.82);line-height:1.45}
     #buy-countdown .cd-join-check input{margin-top:1px;width:16px;height:16px;accent-color:var(--gold);flex:0 0 auto}
-    #buy-countdown .cd-join-check b{color:var(--gold);font-weight:700}
+    #buy-countdown .cd-join-check a{color:inherit;overflow-wrap:anywhere}
+    #buy-countdown .cd-join-check{font-size:10.5px;color:rgba(232,217,181,.7)}
+    #buy-countdown .cd-join-pitch{font-family:var(--mono);font-size:12px;letter-spacing:.3px;color:rgba(232,217,181,.82);margin:12px 2px 0}
+    #buy-countdown .cd-join-pitch b{color:var(--gold);font-weight:700}
     #buy-countdown .cd-join-phonewrap{margin-top:9px}
     #buy-countdown .cd-join-fine{font-family:var(--mono);font-size:10px;letter-spacing:.4px;color:rgba(232,217,181,.4);margin:11px 2px 0}
     #buy-countdown .cd-join-error{color:#e08a7d;font-family:var(--mono);font-size:12px;margin:9px 2px 0}
@@ -154,13 +157,13 @@
                  autocomplete="tel" inputmode="tel" enterkeyhint="go" required aria-label="Mobile number"/>
           <button type="submit" class="cd-join-go" id="cd-join-go" aria-label="Sign up for texts">→</button>
         </div>
+        <div class="cd-join-pitch">Text me the drop link <b>10 minutes early</b></div>
         <label class="cd-join-check">
           <input type="checkbox" id="cd-sms-consent"/>
-          <span>Text me the drop link <b>10 minutes early</b></span>
+          <span>By checking this box, I agree to receive recurring automated drop texts from Wilhelm Cold Brew at the number provided. Consent is not a condition of purchase. Message frequency varies. Msg and data rates may apply. Reply STOP to cancel, HELP for help. Privacy Policy: <a href="https://wilhelmcoldbrew.com/privacy/" target="_blank" rel="noopener">https://wilhelmcoldbrew.com/privacy/</a></span>
         </label>
         <input type="text" id="cd-hp" name="company" tabindex="-1" autocomplete="off" aria-hidden="true"
                style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>
-        <div class="cd-join-fine">Drop-day alerts only. Reply STOP anytime. Msg &amp; data rates may apply.</div>
         <div class="cd-join-error" id="cd-join-error" hidden></div>
         <div class="cd-join-done" id="cd-join-done" hidden></div>
       </form>

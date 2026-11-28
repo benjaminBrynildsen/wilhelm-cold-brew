@@ -136,6 +136,9 @@ export async function subscribe(req, res) {
   // real phone — TCPA requires affirmative consent, so a phone alone is never
   // enough. phone stored E.164; smsOptIn drives the Mailchimp push + DB stamp.
   const smsConsent = req.body?.smsConsent === true;
+  // How the consent was given, kept as proof: the page sends smsConsentBox only
+  // when the visitor ticked the (unchecked-by-default) consent box.
+  const smsConsentMethod = req.body?.smsConsentBox === true ? 'checkbox' : 'button';
   const phone = smsConsent ? normalizePhone(req.body?.phone) : null;
   const smsOptIn = smsConsent && !!phone;
   // Journey session id (null for API-direct posts that never loaded the page) —
@@ -255,8 +258,10 @@ export async function subscribe(req, res) {
         await q(`UPDATE subscribers
                     SET phone = $2,
                         sms_consent = TRUE,
-                        sms_consent_at = COALESCE(sms_consent_at, now())
-                  WHERE norm_email(email) = norm_email($1)`, [email, phone]);
+                        sms_consent_at = COALESCE(sms_consent_at, now()),
+                        sms_consent_ip_hash = COALESCE(sms_consent_ip_hash, $3),
+                        sms_consent_method = CASE WHEN $4::text = 'checkbox' THEN 'checkbox' ELSE COALESCE(sms_consent_method, $4::text) END
+                  WHERE norm_email(email) = norm_email($1)`, [email, phone, hashIp(getClientIp(req)), smsConsentMethod]);
         const ok = await mcPushSms(email, phone);   // resolves true only on a confirmed push
         if (ok) {
           await q(`UPDATE subscribers SET sms_synced_at = now() WHERE norm_email(email) = norm_email($1)`, [email]);
@@ -315,9 +320,11 @@ export async function smsSubscribe(req, res) {
       if (em) {
         const u = await q(
           `UPDATE subscribers SET phone = $2, sms_consent = TRUE,
-                  sms_consent_at = COALESCE(sms_consent_at, now()), sms_synced_at = NULL
+                  sms_consent_at = COALESCE(sms_consent_at, now()), sms_synced_at = NULL,
+                  sms_consent_ip_hash = COALESCE(sms_consent_ip_hash, $3),
+                  sms_consent_method = CASE WHEN $4::text = 'checkbox' THEN 'checkbox' ELSE COALESCE(sms_consent_method, $4::text) END
              WHERE email = $1 AND unsubscribed_at IS NULL AND archived_at IS NULL
-           RETURNING email`, [em, phone]);
+           RETURNING email`, [em, phone, hashIp(getClientIp(req)), req.body?.smsConsentBox === true ? 'checkbox' : 'button']);
         if (u.rows.length) {
           res.json({ ok: true });
           mcPushSms(em, phone)

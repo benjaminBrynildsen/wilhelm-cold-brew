@@ -413,6 +413,13 @@ html:not([data-drink-variant]) .optin-image { display: block; }
 .sms-card-form button:hover { filter: brightness(1.08); }
 .sms-card-form button:active { transform: translateY(1px); }
 .sms-card-form button:disabled { opacity: 0.7; cursor: progress; }
+.sms-consent {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; cursor: pointer;
+  font-family: var(--mono); font-size: clamp(10px, 1.3vh, 11px); letter-spacing: 0.3px; line-height: 1.5;
+  color: rgba(246,239,218,0.72);
+}
+.sms-consent input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--gold); cursor: pointer; }
+.sms-consent a { color: inherit; overflow-wrap: anywhere; }
 .sms-err {
   font-family: var(--body); font-size: 13.5px; color: #f0a58a; margin-top: 2px;
 }
@@ -437,6 +444,7 @@ html[data-drink-bg="light"] .optin-hero .sms-card-p { color: rgba(20,15,6,0.82);
 html[data-drink-bg="light"] .optin-hero .sms-phone { background: #fff; color: var(--ink); border-color: rgba(12,10,8,0.28); }
 html[data-drink-bg="light"] .optin-hero .sms-phone::placeholder { color: rgba(12,10,8,0.45); }
 html[data-drink-bg="light"] .optin-hero .sms-fine { color: rgba(20,15,6,0.5); }
+html[data-drink-bg="light"] .optin-hero .sms-consent { color: rgba(20,15,6,0.72); }
 
 .fineprint { font-family: var(--mono); font-size: clamp(10px, 1.3vh, 11px); letter-spacing: 1.5px; color: rgba(246,239,218,0.6); margin-top: clamp(10px, 1.8vh, 18px); line-height: 1.6; }
 

@@ -337,6 +337,13 @@ footer.store-footer .fnote { font-size: 10px; letter-spacing: 2px; color: rgba(2
 .sms-card .sms-card-form button:hover { filter: brightness(1.08); }
 .sms-card .sms-card-form button:active { transform: translateY(1px); }
 .sms-card .sms-card-form button:disabled { opacity: 0.7; cursor: progress; }
+.sms-card .sms-consent {
+  display: flex; gap: 10px; align-items: flex-start; text-align: left; cursor: pointer;
+  font-family: var(--mono); font-size: clamp(10px, 1.3vh, 11px); letter-spacing: 0.3px; line-height: 1.5;
+  color: rgba(246,239,218,0.72);
+}
+.sms-card .sms-consent input { flex: 0 0 auto; width: 18px; height: 18px; margin: 1px 0 0; accent-color: var(--gold); cursor: pointer; }
+.sms-card .sms-consent a { color: inherit; overflow-wrap: anywhere; }
 .sms-card .sms-err { font-family: var(--body); font-size: 14px; color: #f0a58a; margin-top: 2px; }
 .sms-card .sms-fine {
   font-family: var(--mono); font-size: 10px; letter-spacing: 0.4px;

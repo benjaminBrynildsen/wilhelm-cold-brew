@@ -8,7 +8,7 @@ import { getBanditReport, bustBanditCache, BANDIT_DEFAULTS } from './bandit.js';
 import { syncInbox, inboxSyncState } from './inbox.js';
 import { mailReady, sendBulk, sendWelcome, sendShippingNotice, renderShippingEmail, renderShippingEmailWith, getShipTemplate, SHIP_EMAIL_DEFAULTS } from './mailer.js';
 import { getShippingFromStripe, activateDueScheduledDrops, payments, SHIP_CENTS, previewDropPayload, notifyDropLive, nextFridayNineCentral } from './checkout.js';
-import { mcConfigured, mcKeyProblem, mcLists, mcListId, mcMembers, mcEnsureMember, mcMarkUnsubscribed, mcSubscribeSms, mcGetMemberSms, mcPushSignup, mcPushUnsubscribe, isDropDayHold } from './mailchimp.js';
+import { mcConfigured, mcKeyProblem, mcLists, mcListId, mcMembers, mcEnsureMember, mcMarkUnsubscribed, mcSubscribeSms, mcSubscribeSmsVerified, mcConfigSummary, mcGetMemberSms, mcPushSignup, mcPushUnsubscribe, isDropDayHold } from './mailchimp.js';
 import { smsConfigured, smsCanSchedule, reachableNumbers, sendOne, broadcast, isUsMobile } from './sms.js';
 import { normalizePhone } from './util.js';
 import { deliveryEnabled, deliveryProvider, refreshDeliveryStatuses, deliveryProbe } from './delivery.js';
@@ -1591,9 +1591,12 @@ export function mountAdmin(app) {
       let smsAdded = 0;
       for (const s of smsPending) {
         try {
-          await mcSubscribeSms(s.email, s.phone);
-          await q(`UPDATE subscribers SET sms_synced_at = now() WHERE norm_email(email) = norm_email($1)`, [s.email]);
-          smsAdded++;
+          // Stamp only when the read-back confirms the SMS status (a bare 200 isn't proof).
+          const v = await mcSubscribeSmsVerified(s.email, s.phone);
+          if (v.ok) {
+            await q(`UPDATE subscribers SET sms_synced_at = now() WHERE norm_email(email) = norm_email($1)`, [s.email]);
+            smsAdded++;
+          } else pushErrors.push(`${s.email} SMS (accepted, but SMS status is "${v.smsStatus}")`);
         } catch (err) { pushErrors.push(`${s.email} SMS (${mcReason(err)})`); }
       }
       if (pushErrors.length) console.warn('[mailchimp-sync] push errors:', pushErrors.slice(0, 10));
@@ -1659,18 +1662,17 @@ export function mountAdmin(app) {
       let pushed = 0; const errors = [];
       for (const s of pend) {
         try {
-          await mcSubscribeSms(s.email, s.phone);
-          // A 200 on the member PUT does NOT prove the SMS channel took — Mailchimp
-          // silently ignores sms_* fields on an audience/plan that won't accept SMS
-          // opt-in via the API. Read the member back and only stamp synced if the
-          // SMS status actually flipped to subscribed; otherwise report the truth.
-          const m = await mcGetMemberSms(s.email);
-          if (m && m.sms_subscription_status === 'subscribed') {
+          // A 200 on the member PUT does NOT prove the SMS channel took — read the
+          // member back and only stamp synced if the SMS status actually reads
+          // subscribed; otherwise report the truth.
+          const v = await mcSubscribeSmsVerified(s.email, s.phone);
+          if (v.ok) {
             await q(`UPDATE subscribers SET sms_synced_at = now() WHERE norm_email(email) = norm_email($1)`, [s.email]);
             pushed++;
           } else {
-            const st = m ? (m.sms_subscription_status || 'not set') : 'member missing';
-            errors.push({ email: s.email, phone: s.phone, detail: `Mailchimp accepted the update (200) but SMS status is "${st}" — this audience isn't accepting SMS opt-ins via the API. Use the CSV import instead.` });
+            errors.push({ email: s.email, phone: s.phone, detail: v.smsStatus === 'unsubscribed'
+              ? 'Mailchimp reports this number as unsubscribed from SMS (for example after a STOP reply), and the update did not change that.'
+              : `Mailchimp accepted the update (200) but SMS status is "${v.smsStatus}" — this audience isn't accepting SMS opt-ins via the API. Use the CSV import instead.` });
           }
         } catch (err) { errors.push({ email: s.email, phone: s.phone, detail: err?.message || String(err) }); }
       }
@@ -1685,29 +1687,43 @@ export function mountAdmin(app) {
   // Mailchimp. If sms_subscription_status comes back absent/not-subscribed, the
   // member PUT silently ignored our SMS fields (audience/plan doesn't take SMS
   // opt-in via the API) and the CSV import is the way in.
+  // Always answers 200 with a `config` block, so a missing key or a wrong audience
+  // id shows up as a readable line in the admin instead of a bare HTTP error.
+  // Each contact also carries OUR stamp (optedInAt / markedSyncedAt) next to what
+  // Mailchimp really holds, and `mismatch` flags a contact we marked synced that
+  // Mailchimp does not have as SMS-subscribed.
   app.get('/api/admin/mailchimp/sms-check', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
-      const problem = mcKeyProblem();
-      if (problem) return res.status(400).json({ error: problem });
-      let audience = '';
-      try { const id = await mcListId(); audience = ((await mcLists()).find((l) => l.id === id) || {}).name || id; }
-      catch (e) { return res.status(400).json({ error: e.message }); }
+      const config = { ...mcConfigSummary(), audienceId: null, audienceName: null, problem: null };
+      config.problem = config.keyProblem;
+      if (!config.problem) {
+        try {
+          const id = await mcListId();
+          config.audienceId = id;
+          config.audienceName = ((await mcLists()).find((l) => l.id === id) || {}).name || null;
+        } catch (e) { config.problem = e.message; }
+      }
+      const counts = (await smsSyncState()).counts;
+      const phoneOnlyLeads = (await q(`SELECT COUNT(*)::int n FROM sms_leads WHERE unsubscribed_at IS NULL`)).rows[0].n;
+      if (config.problem) return res.json({ config, audience: config.audienceName || '', checked: 0, anySmsSubscribed: false, results: [], counts, phoneOnlyLeads });
       const sample = (await q(
-        `SELECT LOWER(email) email, phone FROM subscribers
+        `SELECT LOWER(email) email, phone, sms_consent_at, sms_synced_at FROM subscribers
           WHERE sms_consent = TRUE AND phone IS NOT NULL AND unsubscribed_at IS NULL AND archived_at IS NULL ${EXCL_EM}
           ORDER BY sms_consent_at DESC NULLS LAST LIMIT 12`)).rows;
       const results = [];
       for (const s of sample) {
+        const ours = { email: s.email, ourPhone: s.phone, optedInAt: s.sms_consent_at, markedSyncedAt: s.sms_synced_at };
         try {
           const m = await mcGetMemberSms(s.email);
+          const smsStatus = m ? (m.sms_subscription_status || '(field absent)') : null;
           results.push(m
-            ? { email: s.email, ourPhone: s.phone, memberStatus: m.status, smsStatus: m.sms_subscription_status || '(field absent)', mcSmsPhone: m.sms_phone_number || null }
-            : { email: s.email, ourPhone: s.phone, memberStatus: '(not in Mailchimp)' });
-        } catch (err) { results.push({ email: s.email, ourPhone: s.phone, error: err?.message || String(err) }); }
+            ? { ...ours, memberStatus: m.status, smsStatus, mcSmsPhone: m.sms_phone_number || null, mismatch: !!s.sms_synced_at && smsStatus !== 'subscribed' }
+            : { ...ours, memberStatus: '(not in Mailchimp)', mismatch: !!s.sms_synced_at });
+        } catch (err) { results.push({ ...ours, error: err?.message || String(err) }); }
       }
       const anySmsSubscribed = results.some((r) => r.smsStatus === 'subscribed');
-      res.json({ audience, checked: results.length, anySmsSubscribed, results });
+      res.json({ config, audience: config.audienceName || config.audienceId || '', checked: results.length, anySmsSubscribed, results, counts, phoneOnlyLeads });
     } catch (e) { console.error('[sms-check]', e); res.status(500).json({ error: e.message }); }
   });
 

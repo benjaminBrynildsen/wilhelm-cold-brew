@@ -57,7 +57,13 @@ export async function mcFetch(path, opts = {}) {
 const emailHash = (email) => crypto.createHash('md5').update(String(email).toLowerCase()).digest('hex');
 
 export async function mcLists() {
-  return (await mcFetch('/lists?count=100&fields=lists.id,lists.name')).lists || [];
+  return (await mcFetch('/lists?count=100&fields=lists.id,lists.web_id,lists.name')).lists || [];
+}
+
+// What the Mailchimp connection is configured with, for the admin diagnostics.
+// Never returns the key itself — only whether one is set and its datacenter.
+export function mcConfigSummary() {
+  return { keySet: !!KEY, datacenter: KEY ? dc() : null, keyProblem: mcKeyProblem(), listIdEnv: LIST_ID || null };
 }
 
 // The audience to sync with: MAILCHIMP_LIST_ID if set, else the account's only
@@ -65,8 +71,20 @@ export async function mcLists() {
 // guess — the error names them so the right id can be copied into the env var.
 let cachedListId = null;
 export async function mcListId() {
-  if (LIST_ID) return LIST_ID;
   if (cachedListId) return cachedListId;
+  if (LIST_ID) {
+    // The API addresses an audience by its API id (10 characters, e.g.
+    // "a1b2c3d4e5"). The number in Mailchimp's own URLs (…/lists/members?id=492102)
+    // is a different "web id" that the API answers 404 to. An all-digit value is
+    // almost certainly that web id, so look the real id up instead of failing
+    // every push. A non-numeric value is used as given.
+    if (!/^\d+$/.test(LIST_ID)) return (cachedListId = LIST_ID);
+    const all = await mcLists();
+    const hit = all.find((l) => l.id === LIST_ID) || all.find((l) => String(l.web_id) === LIST_ID);
+    if (hit) return (cachedListId = hit.id);
+    throw new Error(`MAILCHIMP_LIST_ID is "${LIST_ID}", which matches no audience on this account. Audiences: `
+      + (all.map((l) => `"${l.name}" = ${l.id} (web id ${l.web_id})`).join(', ') || 'none') + '.');
+  }
   const lists = await mcLists();
   if (!lists.length) throw new Error('The Mailchimp account has no audiences.');
   if (lists.length > 1) {
@@ -143,6 +161,19 @@ export async function mcSubscribeSms(email, phone) {
   });
 }
 
+// Opt a member into SMS and PROVE it took. A 200 on the member PUT is not proof:
+// Mailchimp can accept the update and silently drop the sms_* fields (audience or
+// plan not taking SMS opt-ins through the API, number already opted out by STOP,
+// unsupported country). So read the member back and report what Mailchimp
+// actually stored. ok is true only when its SMS status reads "subscribed".
+// Throws only if the PUT itself is rejected (same as mcSubscribeSms).
+export async function mcSubscribeSmsVerified(email, phone) {
+  await mcSubscribeSms(email, phone);
+  const m = await mcGetMemberSms(email);
+  const smsStatus = m ? (m.sms_subscription_status || '(field absent)') : '(member missing)';
+  return { ok: !!m && m.sms_subscription_status === 'subscribed', smsStatus, memberStatus: m ? m.status : null, mcSmsPhone: m ? (m.sms_phone_number || null) : null };
+}
+
 // Friday is drop day. Mailchimp lags when contacts are added right before a
 // campaign — a signup pushed minutes before the send isn't "ready" in time, so
 // the whole send slips (~9 min late). To avoid that, the automatic new-signup
@@ -176,16 +207,24 @@ export function mcPushUnsubscribe(email) {
 // fires automatically. Unlike the email signup push this is NOT held on Fridays:
 // an explicit SMS opt-in is like an unsubscribe — a deliberate consent choice
 // that must propagate right away, and its welcome SMS ("drop alerts are on") is
-// the whole point. Never throws: resolves true on a confirmed Mailchimp success,
-// false otherwise (no key, no number, or an API rejection — e.g. the account
-// isn't actually SMS-enabled), so the caller can stamp sms_synced_at accurately
-// and the email opt-in is never affected.
+// the whole point. Never throws: resolves true ONLY when the read-back shows the
+// member's SMS status is "subscribed" (see mcSubscribeSmsVerified), false
+// otherwise (no key, no number, an API rejection, or a 200 that didn't take), so
+// the caller stamps sms_synced_at truthfully and the email opt-in is never
+// affected. Every failure is logged with the same "[mailchimp] push SMS opt-in
+// failed" prefix so it can be found in the Render logs.
+let warnedNoKey = false;
 export async function mcPushSms(email, phone) {
-  if (!KEY || !phone) return false;
+  if (!phone) return false;
+  if (!KEY) {
+    if (!warnedNoKey) { warnedNoKey = true; console.warn('[mailchimp] push SMS opt-in failed — MAILCHIMP_API_KEY is not set, so SMS opt-ins are not reaching Mailchimp'); }
+    return false;
+  }
   noteAutoSync('sms', email);
   try {
-    await mcSubscribeSms(email, phone);
-    return true;
+    const v = await mcSubscribeSmsVerified(email, phone);
+    if (!v.ok) console.warn('[mailchimp] push SMS opt-in failed for', email, `— Mailchimp accepted the update but its SMS status reads "${v.smsStatus}", not "subscribed"`);
+    return v.ok;
   } catch (e) {
     console.warn('[mailchimp] push SMS opt-in failed for', email, '—', e?.message || e);
     return false;

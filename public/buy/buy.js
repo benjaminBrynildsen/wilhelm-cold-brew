@@ -293,9 +293,9 @@
       var email = (emailEl && !emailEl.hidden) ? (emailEl.value || '').trim() : '';
       if (!token && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showErr('Enter a valid email.'); emailEl.focus(); return; }
       if (!phoneOk) { showErr('Enter a valid mobile number.'); phoneEl.focus(); return; }
-      if (!consent.checked) { showErr('Check the box to get drop-alert texts.'); return; }
+      if (!consent || !consent.checked) { showErr('Check the box to agree to drop texts.'); return; }
       go.disabled = true;
-      var base = { phone: raw, smsConsent: true, variant: variant(), sessionId: (window.wilhelmSessionId || null),
+      var base = { phone: raw, smsConsent: true, smsConsentBox: true, variant: variant(), sessionId: (window.wilhelmSessionId || null),
                    hp: hp ? hp.value : '', elapsed_ms: Date.now() - openedAt, twclid: twclid() };
       var url, body;
       if (token) { url = '/api/sms-subscribe'; body = Object.assign({ token: token, source: 'countdown' }, base); }
@@ -309,6 +309,7 @@
           var row = form.querySelector('.cd-join-row'); if (row) row.hidden = true;
           var chk = form.querySelector('.cd-join-check'); if (chk) chk.hidden = true;
           var fine = form.querySelector('.cd-join-fine'); if (fine) fine.hidden = true;
+          var pitch = form.querySelector('.cd-join-pitch'); if (pitch) pitch.hidden = true;
           if (doneEl) { doneEl.textContent = "You're in ✓ — we'll text the link 10 min early."; doneEl.hidden = false; }
           fund('countdown_sms_ok', { variant: variant(), known: !!token });
         })

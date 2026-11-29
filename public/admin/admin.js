@@ -2177,6 +2177,19 @@ async function showOrders() {
         <div class="card"><div class="k">Week-of signups who bought${scoped ? ' (this drop)' : ''}</div><div class="v">${fs.orders ? Math.round((100 * fs.fresh) / fs.orders) + '<small>%</small>' : '—'}</div><div class="k2">${fs.orders ? `${num(fs.fresh)} of ${num(fs.orders)} paid orders · joined after the previous drop` : 'no paid orders yet'}</div></div>
       </div>
 
+      <h3 style="margin-top:6px">Buyers by ad source <span class="note" id="attr-sub">— where each paying customer first joined the list</span></h3>
+      <div class="row-actions" style="flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px">
+        <div class="winbar" style="margin:0">
+          <div class="win attr-by ${(state.attr && state.attr.by) === 'order' ? '' : 'active'}" data-by="signup" title="Credit each order to the ad the buyer originally signed up from">Signed up from</div>
+          <div class="win attr-by ${(state.attr && state.attr.by) === 'order' ? 'active' : ''}" data-by="order" title="Credit each order to the tags on the link they bought through (saved on new orders only)">Bought through</div>
+        </div>
+        <label class="note" style="white-space:nowrap">From <input type="date" id="attr-from" value="${esc((state.attr && state.attr.from) || '')}" style="${FLD_DARK}"/></label>
+        <label class="note" style="white-space:nowrap">to <input type="date" id="attr-to" value="${esc((state.attr && state.attr.to) || '')}" style="${FLD_DARK}"/></label>
+        <button class="btn ghost sm" id="attr-apply">Use dates</button>
+        <button class="btn ghost sm" id="attr-clear">Back to ${scoped ? 'this drop' : 'all drops'}</button>
+      </div>
+      <div id="attr-body" style="margin-bottom:22px"><div class="note">Loading…</div></div>
+
       ${renderShipMap(o.shipMap, scoped)}
 
       ${scoped && o.buyerCohorts && o.buyerCohorts.length ? `
@@ -2426,6 +2439,96 @@ async function showOrders() {
 
     const odSel = document.getElementById('ordersDrop');
     if (odSel) odSel.addEventListener('change', (e) => { state.ordersDrop = e.target.value; showOrders(); });
+
+    // ── Buyers by ad source ──────────────────────────────────────────────────
+    // Paid orders credited to the ad the buyer first signed up from (or, on the
+    // other toggle, the link they bought through). Follows the "Viewing" drop,
+    // or a date range when one is set. Rows open to campaign / ad set, then ad.
+    (() => {
+      const body = document.getElementById('attr-body'); if (!body) return;
+      state.attr = state.attr || { by: 'signup', from: '', to: '', open: {} };
+      const A = state.attr;
+      const dropName = () => { const d = dd.drops.find((x) => String(x.id) === String(state.ordersDrop)); return d ? (d.name || 'this drop') : 'all drops'; };
+      const dayLabel = (v) => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
+      const cells = (n) => `<td class="num">${num(n.orders)}</td><td class="num">${num(n.buyers)}</td><td class="num">${num(n.bottles)}</td><td class="num">${money(n.revenueCents)}</td><td class="num">${n.buyers ? money(Math.round(n.revenueCents / n.buyers)) : '—'}</td>`;
+      const tog = (open) => `<span style="display:inline-block;width:14px;color:var(--gold)">${open ? '▾' : '▸'}</span>`;
+      const draw = (r) => {
+        const ranged = !!(r.scope.from || r.scope.to);
+        const scopeTxt = ranged ? `${dayLabel(r.scope.from)} – ${dayLabel(r.scope.to)}, all drops` : dropName();
+        if (!r.sources.length) { body.innerHTML = `<div class="note">No paid orders for ${esc(scopeTxt)} yet.</div>`; return; }
+        // Flatten the open tree into display rows once, then draw it as a table
+        // (wide screens) or as stacked rows (phones — no sideways scrolling).
+        const items = [];
+        r.sources.forEach((src) => {
+          // Worth opening only when there is at least one campaign or ad tag under it.
+          const deep = src.campaigns.some((c) => c.campaign || c.adSet || c.ads.some((a) => a.ad));
+          const sOpen = deep && A.open[src.key];
+          items.push({ lvl: 0, k: src.key, deep, open: sOpen, name: `<b>${esc(src.label)}</b>`, n: src });
+          if (!sOpen) return;
+          src.campaigns.forEach((c, ci) => {
+            const ck = src.key + '|' + ci;
+            const cName = c.campaign ? esc(c.campaign) + (c.adSet ? ' <span class="note">› ' + esc(c.adSet) + '</span>' : '') : (c.adSet ? esc(c.adSet) : '<span class="note">(no campaign tag)</span>');
+            const cDeep = c.ads.some((a) => a.ad);
+            const cOpen = cDeep && A.open[ck];
+            items.push({ lvl: 1, k: ck, deep: cDeep, open: cOpen, name: cName, n: c });
+            if (!cOpen) return;
+            c.ads.forEach((a) => items.push({ lvl: 2, k: '', deep: false, open: false, name: a.ad ? esc(a.ad) : '<span class="note">(no ad tag)</span>', n: a }));
+          });
+        });
+        const BG = ['', 'background:rgba(232,194,74,.04);', 'background:rgba(232,194,74,.08);'];
+        const arrow = (it) => (it.deep ? tog(it.open) : '<span style="display:inline-block;width:14px"></span>');
+        const head = `${A.by === 'order' ? 'Link they bought through' : 'Signed up from'} <span class="note">· ${esc(scopeTxt)}</span>`;
+        const narrow = window.matchMedia && window.matchMedia('(max-width: 700px)').matches;
+        let table;
+        if (narrow) {
+          const line = (n) => `${num(n.orders)} order${n.orders === 1 ? '' : 's'} · ${num(n.buyers)} buyer${n.buyers === 1 ? '' : 's'} · ${num(n.bottles)} bottle${n.bottles === 1 ? '' : 's'}${n.buyers ? ' · ' + money(Math.round(n.revenueCents / n.buyers)) + ' each' : ''}`;
+          const mrow = (it, extra) => `<div class="${it.deep ? 'attr-row' : ''}" data-k="${esc(it.k)}" style="${BG[it.lvl]}${it.deep ? 'cursor:pointer;' : ''}padding:10px 8px 10px ${8 + it.lvl * 18}px;border-bottom:1px solid var(--line);${extra || ''}">
+              <div style="display:flex;gap:10px;align-items:baseline"><div style="flex:1;min-width:0;display:flex">${arrow(it)}<span style="min-width:0">${it.name}</span></div><div style="white-space:nowrap;font-variant-numeric:tabular-nums">${money(it.n.revenueCents)}</div></div>
+              <div class="note" style="margin:2px 0 0 14px">${line(it.n)}</div></div>`;
+          table = `<div class="note" style="text-transform:uppercase;letter-spacing:1.5px;font-size:11px;padding:0 8px 8px;border-bottom:1px solid var(--line)">${head}</div>`
+            + items.map((it) => mrow(it)).join('')
+            + mrow({ lvl: 0, k: '', deep: false, name: '<b>All sources</b>', n: r.totals }, 'border-top:2px solid var(--gold);font-weight:700;');
+        } else {
+          table = `<div style="overflow-x:auto"><table class="chanconv" style="min-width:520px">
+            <thead><tr><th>${head}</th><th class="num">Orders</th><th class="num">Buyers</th><th class="num">Bottles</th><th class="num">Revenue</th><th class="num">Per buyer</th></tr></thead>
+            <tbody>${items.map((it) => `<tr class="${it.deep ? 'attr-row' : ''}" data-k="${esc(it.k)}" style="${BG[it.lvl]}${it.deep ? 'cursor:pointer' : ''}"><td style="padding-left:${12 + it.lvl * 26}px">${arrow(it)}${it.name}</td>${cells(it.n)}</tr>`).join('')}
+              <tr style="font-weight:700;border-top:2px solid var(--gold)"><td><span style="display:inline-block;width:14px"></span>All sources</td>${cells(r.totals)}</tr></tbody></table></div>`;
+        }
+        body.innerHTML = `
+          ${table}
+          <div class="note" style="margin-top:8px">${A.by === 'order'
+            ? 'Credited to the tags on the link the order was placed through. These are saved on new orders only, so older orders show as “No link tag”.'
+            : 'Each paid order is matched by email to the buyer’s signup and credited to the ad they first came in through. “Not on the list” = bought with an email that never signed up. “Direct / untagged” = signed up with no ad tag.'}
+            Tap a row with ▸ to open its campaigns, then its ads. Revenue is what was charged (shipping included) minus partial refunds; comp and fully refunded orders are left out. A buyer with two orders counts once.</div>`;
+        body.querySelectorAll('.attr-row').forEach((tr) => tr.addEventListener('click', () => { const k = tr.dataset.k; A.open[k] = !A.open[k]; draw(r); }));
+      };
+      const load = async () => {
+        body.innerHTML = '<div class="note">Loading…</div>';
+        const qs = [];
+        if (A.from && A.to) { qs.push('from=' + encodeURIComponent(A.from), 'to=' + encodeURIComponent(A.to)); }
+        else if (state.ordersDrop) qs.push('dropId=' + encodeURIComponent(state.ordersDrop));
+        if (A.by === 'order') qs.push('by=order');
+        try { draw(await api('/api/admin/orders/attribution' + (qs.length ? '?' + qs.join('&') : ''))); }
+        catch (e) { body.innerHTML = `<div class="note">Couldn’t load the breakdown: ${esc(e.message)}</div>`; }
+      };
+      document.querySelectorAll('.attr-by').forEach((el) => el.addEventListener('click', () => {
+        A.by = el.dataset.by; A.open = {};
+        document.querySelectorAll('.attr-by').forEach((x) => x.classList.toggle('active', x === el));
+        load();
+      }));
+      document.getElementById('attr-apply').addEventListener('click', () => {
+        const f = document.getElementById('attr-from').value, t = document.getElementById('attr-to').value;
+        if (!f || !t) { body.innerHTML = '<div class="note">Pick both a start and an end date.</div>'; return; }
+        if (f > t) { body.innerHTML = '<div class="note">The start date is after the end date.</div>'; return; }
+        A.from = f; A.to = t; A.open = {}; load();
+      });
+      document.getElementById('attr-clear').addEventListener('click', () => {
+        A.from = ''; A.to = ''; A.open = {};
+        document.getElementById('attr-from').value = ''; document.getElementById('attr-to').value = '';
+        load();
+      });
+      load();
+    })();
 
     // Sub-tabs: show one section at a time (pure show/hide — all sections stay in
     // the DOM so their handlers below keep working regardless of which is active).

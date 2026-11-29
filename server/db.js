@@ -358,6 +358,14 @@ export async function ensureSchema() {
     -- buy page, e.g. 'sms'). Null = untagged / direct. Lets the admin break
     -- purchases down by source the same way page-view traffic already is.
     ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_source TEXT;
+    -- The rest of the buy link's ad tags, saved at checkout when present, so an
+    -- order records the campaign / ad set / ad that the purchase click came from
+    -- (the buyer's ORIGINAL ad lives on their subscriber record).
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_medium   TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_campaign TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_content  TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS utm_term     TEXT;
+    ALTER TABLE orders ADD COLUMN IF NOT EXISTS fbclid       TEXT;
     -- Refunds. refund_cents is the total refunded so far (partial-refund aware),
     -- stamped at refunded_at. The refund_requested_* fields hold a PENDING refund
     -- the bot queued for Ben to approve (nothing is charged back until he does) —

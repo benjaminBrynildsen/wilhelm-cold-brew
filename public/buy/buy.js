@@ -25,6 +25,19 @@
   // Carry the split-test arm (set by /drink) + the X click id (from the ad URL).
   function variant() { try { return localStorage.getItem('wilhelm_drink_hl') || localStorage.getItem('wilhelm_drink_variant') || null; } catch (e) { return null; } }
   function twclid() { return new URLSearchParams(location.search).get('twclid') || null; }
+  // The ad tags on the link that brought them to this page (utm_* + Meta's click
+  // id), sent with the order so each sale records the campaign / ad it came
+  // through. Only what is actually in the URL — nothing is invented.
+  function linkTags() {
+    var out = {};
+    try {
+      var q = new URLSearchParams(location.search);
+      ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term', 'fbclid'].forEach(function (k) {
+        var v = q.get(k); if (v) out[k] = String(v).slice(0, 400);
+      });
+    } catch (e) {}
+    return out;
+  }
   function fund(ev, data) { try { if (window.wilhelmTrack) window.wilhelmTrack(ev, data || {}); } catch (e) {} }
   function money(c) { return '$' + (c / 100).toFixed(2); }
 
@@ -550,8 +563,8 @@
       return fetch('/api/pay/intent', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(state.multi
-          ? { items: cartItems(), variant: variant(), twclid: twclid() }
-          : { quantity: state.qty, variant: variant(), twclid: twclid() }),
+          ? Object.assign({ items: cartItems(), variant: variant(), twclid: twclid() }, linkTags())
+          : Object.assign({ quantity: state.qty, variant: variant(), twclid: twclid() }, linkTags())),
       });
     }).then(function (r) {
       if (!r) return null; // submit() validation already handled + surfaced above
@@ -583,8 +596,8 @@
     fetch('/api/checkout', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state.multi
-        ? { items: cartItems(), variant: variant(), twclid: twclid() }
-        : { quantity: state.qty, variant: variant(), twclid: twclid() }),
+        ? Object.assign({ items: cartItems(), variant: variant(), twclid: twclid() }, linkTags())
+        : Object.assign({ quantity: state.qty, variant: variant(), twclid: twclid() }, linkTags())),
     }).then(function (r) {
       if (r.status === 409) { location.replace('/sold-out'); return null; }
       return r.json();

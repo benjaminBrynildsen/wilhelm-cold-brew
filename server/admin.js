@@ -3,6 +3,7 @@
 import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { resolveSecret, safeEqual, rateLimit } from './security.js';
+import { buildAttribution } from './attribution.js';
 import { q, pool } from './db.js';
 import { getBanditReport, bustBanditCache, BANDIT_DEFAULTS } from './bandit.js';
 import { syncInbox, inboxSyncState } from './inbox.js';
@@ -502,6 +503,7 @@ export function mountAdmin(app) {
         { path: 'GET /api/admin/reviews', desc: 'Welcome-email replies / review responses.' },
         { path: 'GET /api/admin/email/history  &  /api/admin/email/blasts', desc: 'Email send + open stats.' },
         { path: 'GET /api/admin/journal  &  /api/admin/journal/:id  &  /api/admin/journal/drops', desc: 'Ledger articles (list / one / linkable drops).' },
+        { path: 'GET /api/admin/orders/attribution?dropId=&from=YYYY-MM-DD&to=YYYY-MM-DD&by=signup|order&daily=1', desc: 'Buyer attribution by ad source. Paid orders, unique buyers, bottles and revenueCents grouped by where the buyer originally signed up (sources[] with key + label, e.g. facebook / x / reddit / direct / no-signup), each with campaigns[] (campaign, adSet) and ads[]. Filter by dropId and/or a paid-date range (U.S. Central, inclusive). daily=1 adds days[] with per-day totals and per-source rows — use from=to=one day, or a range, for daily cost per buyer. by=order groups by the tags on the buy link instead. Aggregates only: no emails, names or addresses. Comp and fully refunded orders are excluded; revenue is net of partial refunds and includes shipping.' },
         { path: 'GET /api/admin/orders/packing.html?dropId=', desc: 'Printable per-bottle packing list (HTML).' },
         { path: 'GET /api/admin/orders/pirateship.csv | usps.csv ?dropId=&scope=&split=', desc: 'Shipping label exports (CSV). USPS rows carry Length/Width/Height by boxes per parcel (sizes: GET /api/admin/settings/usps-dims; changing them is admin-only).' },
       ],
@@ -2831,6 +2833,47 @@ export function mountAdmin(app) {
           GROUP BY ${SRC} ORDER BY COUNT(*) DESC`, [dropId])).rows;
       res.json({ sources: rows.map((r) => ({ source: r.source, orders: r.orders, bottles: r.bottles, revenueCents: Number(r.revenue_cents) })) });
     } catch (e) { console.error('[orders/by-source]', e); res.status(500).json({ error: e.message }); }
+  });
+
+  // Buyer attribution by ad source: paid orders, unique buyers, bottles and revenue
+  // grouped by where the buyer ORIGINALLY SIGNED UP (their subscriber record's ad
+  // tags), drilling source → campaign / ad set → ad. See attribution.js.
+  //   ?dropId=N              one drop          (omit for every drop)
+  //   ?from=YYYY-MM-DD&to=…  a date range, by when the order was paid (U.S. Central,
+  //                          both days included). Can be combined with dropId.
+  //   ?by=order              group by the tags on the order's own buy link instead
+  //   ?daily=1               add a per-day series (for daily cost per buyer)
+  // Aggregates only — no emails, names or addresses — so the bot may read it.
+  // Comp/manual orders and fully refunded orders are left out; revenue is what was
+  // charged (shipping included) minus any partial refund.
+  app.get('/api/admin/orders/attribution', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const where = [`status = 'paid'`, `manual IS NOT TRUE`];
+      const params = [];
+      const dropId = parseInt(req.query?.dropId, 10);
+      if (dropId > 0) { params.push(dropId); where.push(`drop_id = $${params.length}`); }
+      const ymd = (v) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v || '')); return m ? [+m[1], +m[2], +m[3]] : null; };
+      const f = ymd(req.query?.from), t = ymd(req.query?.to);
+      if ((req.query?.from && !f) || (req.query?.to && !t)) return res.status(400).json({ error: 'from / to must be dates like 2026-11-28' });
+      if (f) { params.push(zonedToUtc(f[0], f[1], f[2], 0, 0, 0)); where.push(`COALESCE(paid_at, created_at) >= $${params.length}`); }
+      if (t) { params.push(zonedToUtc(t[0], t[1], t[2], 23, 59, 59)); where.push(`COALESCE(paid_at, created_at) <= $${params.length}`); }
+      const by = req.query?.by === 'order' ? 'order' : 'signup';
+      const daily = req.query?.daily === '1' || req.query?.daily === 'true';
+      const orders = (await q(
+        `SELECT id, email, quantity, amount_total_cents, refund_cents, paid_at, created_at,
+                utm_source, utm_medium, utm_campaign, utm_content, utm_term, twclid, fbclid
+           FROM orders WHERE ${where.join(' AND ')}`, params)).rows;
+      const subscribers = (by === 'signup' && orders.length) ? (await q(
+        `SELECT email, utm_source, utm_medium, utm_campaign, utm_content, utm_term, twclid, fbclid, created_at
+           FROM subscribers`)).rows : [];
+      const out = buildAttribution({ orders, subscribers, by, daily, tz: REPORT_TZ });
+      res.set('Cache-Control', 'no-store');
+      res.json({
+        scope: { dropId: dropId > 0 ? dropId : null, from: f ? req.query.from : null, to: t ? req.query.to : null, timezone: REPORT_TZ },
+        ...out,
+      });
+    } catch (e) { console.error('[orders/attribution]', e); res.status(500).json({ error: e.message }); }
   });
 
   // Fix an order's shipping address after the fact (customer emailed a

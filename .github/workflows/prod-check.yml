@@ -37,6 +37,13 @@ jobs:
                END { for (k in n) printf "TIMING %-34s %-8s %.3f / %.3f / %.3f   %.3f\n", k, st[k], mn[k], s[k]/n[k], mx[k], tx[k] }' t.txt | sort
           echo "--- slowest 8 individual requests ---"
           sort -k4 -n -r t.txt | head -8 | sed 's/^/SLOW /'
+          # Which build is live? Fingerprints of the served scripts (compare with the repo),
+          # so a deploy can be confirmed without running the test signup.
+          echo "--- served build fingerprints ---"
+          for p in /admin/admin.js /drink/optin.js /buy/buy.js /sold-out/soldout.js; do
+            curl -sS -o f.tmp "$B$p"; echo "BUILD $p bytes=$(wc -c < f.tmp) sha=$(sha256sum f.tmp | cut -c1-16)"
+          done
+          curl -sS -A "$UA" -o d.html "$B/drink/?preview=1"; echo "DRINK_CONSENT_BOXES=$(grep -c 'sms-consent-box' d.html || true)"
       - name: REAL browser signup on prod (JS errors, split config, full form flow)
         if: ${{ inputs.mode != 'timing' }}
         run: |

@@ -53,7 +53,12 @@ const srcName = (s) => SOURCE_NAMES[String(s || '').toLowerCase()] || s;
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({ credentials: 'include' }, opts || {}));
   if (r.status === 401) { state.authed = false; renderLogin(); throw new Error('unauthorized'); }
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) {
+    // Say what the server said went wrong, not just the status number.
+    let why = '';
+    try { const j = await r.json(); why = (j && j.error) ? String(j.error).slice(0, 160) : ''; } catch (e) {}
+    throw new Error('HTTP ' + r.status + (why ? ' (' + why + ')' : ''));
+  }
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r.text();
 }

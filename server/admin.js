@@ -4,7 +4,9 @@ import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { resolveSecret, safeEqual, rateLimit } from './security.js';
 import { buildAttribution } from './attribution.js';
-import { q, pool } from './db.js';
+// Everything in the admin runs on the admin's own connection pool, so a slow
+// report can never take connections away from the storefront (see db.js).
+import { qAdmin as q, adminPool as pool, dbStats, q as qSite } from './db.js';
 import { getBanditReport, bustBanditCache, BANDIT_DEFAULTS } from './bandit.js';
 import { syncInbox, inboxSyncState } from './inbox.js';
 import { mailReady, sendBulk, sendWelcome, sendShippingNotice, renderShippingEmail, renderShippingEmailWith, getShipTemplate, SHIP_EMAIL_DEFAULTS } from './mailer.js';
@@ -2846,6 +2848,27 @@ export function mountAdmin(app) {
   // Aggregates only — no emails, names or addresses — so the bot may read it.
   // Comp/manual orders and fully refunded orders are left out; revenue is what was
   // charged (shipping included) minus any partial refund.
+  // Is the database keeping up? Connection-pool state, the queries that recently
+  // ran slow (or failed for want of a connection), and what the database is
+  // running right now. For diagnosing "the admin is slow / HTTP 500" — read-only,
+  // SQL text only (values travel separately as $1, $2 … and are not shown).
+  app.get('/api/admin/diag/db', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const out = dbStats();
+    try {
+      // Asked on the storefront pool so it still answers when the admin pool is busy.
+      out.running = (await qSite(
+        `SELECT state, wait_event_type AS waiting_on,
+                COALESCE(EXTRACT(EPOCH FROM (now() - query_start)), 0)::int AS seconds,
+                LEFT(regexp_replace(query, '\\s+', ' ', 'g'), 160) AS sql
+           FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle'
+          ORDER BY query_start NULLS LAST LIMIT 40`)).rows;
+    } catch (e) { out.running = null; out.runningError = e.message; }
+    res.set('Cache-Control', 'no-store');
+    res.json(out);
+  });
+
   app.get('/api/admin/orders/attribution', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {

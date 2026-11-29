@@ -3693,13 +3693,32 @@ async function showEmail() {
       smsCheck.disabled = true; smsMsg.textContent = 'Reading back what Mailchimp actually stored…';
       try {
         const r = await api('/api/admin/mailchimp/sms-check');
-        const out = [`Audience: ${r.audience}`, `Checked ${num(r.checked)} of your SMS contacts in Mailchimp:`];
+        const c = r.config || {};
+        const out = [];
+        // Connection first: is the key there, and which audience does it point at?
+        out.push(`Mailchimp API key: ${c.keySet ? 'set (datacenter ' + (c.datacenter || '?') + ')' : 'NOT SET in Render'}`);
+        out.push(`MAILCHIMP_LIST_ID: ${c.listIdEnv || '(not set — using the account’s only audience)'}`
+          + (c.audienceId ? ` → audience "${c.audienceName || '?'}" (API id ${c.audienceId})` : ''));
+        if (r.counts) out.push(`On the site: ${num(r.counts.consented)} SMS opt-ins · ${num(r.counts.synced)} marked synced to Mailchimp`
+          + (r.phoneOnlyLeads ? ` · ${num(r.phoneOnlyLeads)} phone-only (no email — CSV import only)` : ''));
+        if (c.problem) {
+          out.push('', `✗ ${c.problem}`, 'Until this is fixed, no SMS opt-in from the site reaches Mailchimp.');
+          smsMsg.textContent = out.join('\n');
+          return;
+        }
+        const when = (d) => (d ? new Date(d).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—');
+        out.push('', `Newest ${num(r.checked)} SMS opt-ins, as Mailchimp really has them:`);
         out.push(...r.results.map((x) => x.error
           ? `  • ${x.email}: ERROR ${x.error}`
-          : `  • ${x.email} → SMS status: ${x.smsStatus}${x.mcSmsPhone ? ' (' + x.mcSmsPhone + ')' : ''} · member: ${x.memberStatus}`));
+          : `  ${x.mismatch ? '⚠' : '•'} ${x.email} (opted in ${when(x.optedInAt)}) → SMS status: ${x.smsStatus || 'none'}${x.mcSmsPhone ? ' (' + x.mcSmsPhone + ')' : ''} · member: ${x.memberStatus}`
+            + ` · site says synced: ${x.markedSyncedAt ? when(x.markedSyncedAt) : 'no'}`));
+        const mism = r.results.filter((x) => x.mismatch).length;
+        if (mism) out.push('', `⚠ ${num(mism)} marked synced on the site but NOT SMS-subscribed in Mailchimp (stamped before pushes were verified). They will not be retried until those stamps are cleared.`);
         out.push('', r.anySmsSubscribed
-          ? '✓ At least one is actually SMS-subscribed — the API path works; give Mailchimp a moment to reflect the rest.'
-          : '✗ None are actually SMS-subscribed in Mailchimp — the member update is silently ignoring the SMS opt-in for this audience. Use "Download SMS contacts (CSV)" and import them into your SMS audience instead.');
+          ? '✓ At least one is actually SMS-subscribed — the API path works.'
+          : (r.checked
+            ? '✗ None are actually SMS-subscribed in Mailchimp — the member update is being accepted but the SMS opt-in is not taking for this audience. Use "Download SMS contacts (CSV)" and import them into your SMS audience instead.'
+            : 'No SMS opt-ins with a stored number yet.'));
         smsMsg.textContent = out.join('\n');
       } catch (e) { smsMsg.textContent = 'Check failed: ' + e.message; }
       finally { smsCheck.disabled = false; }

@@ -214,6 +214,9 @@
       var form = card.querySelector('.sms-card-form');
       var emailEl = card.querySelector('.sms-email');
       var phoneEl = card.querySelector('.sms-phone');
+      var consentEl = card.querySelector('.sms-consent-box');
+      var consentLabel = card.querySelector('.sms-consent');
+      if (consentEl) consentEl.addEventListener('change', function () { if (consentLabel) consentLabel.classList.remove('need'); });
       var btn = card.querySelector('[data-sms-submit]');
       var errEl = card.querySelector('[data-sms-error]');
       var doneEl = card.querySelector('[data-sms-done]');
@@ -233,6 +236,8 @@
                                             : (digits.length === 10 || (digits.length === 11 && digits.charAt(0) === '1'));
         if (!EMAIL_RE.test(email)) { showErr('Enter a valid email.'); emailEl.focus(); return; }
         if (!phoneOk) { showErr(raw ? 'That mobile number doesn’t look right.' : 'Enter your mobile number.'); phoneEl.focus(); return; }
+        // Texts need an explicit yes: the box starts unchecked; no tick, no consent sent.
+        if (!consentEl || !consentEl.checked) { if (consentLabel) consentLabel.classList.add('need'); showErr('Check the box above to agree to drop texts.'); return; }
         if (PV) { showErr('Preview — signup is disabled here.'); return; }
         clearErr();
         if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
@@ -248,7 +253,7 @@
         } catch (e4) {}
         fetch('/api/subscribe', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: email, phone: raw, smsConsent: true, variant: variant(), rdtEventId: rdtEventId, rdt_cid: rdtCid })
+          body: JSON.stringify({ email: email, phone: raw, smsConsent: true, smsConsentBox: true, variant: variant(), rdtEventId: rdtEventId, rdt_cid: rdtCid })
         }).then(function (res) {
           if (!res.ok) throw new Error('sms ' + res.status);
           fund('soldout_sms_optin', { variant: variant() });

@@ -65,10 +65,18 @@
     #buy-countdown .cd-join-go{flex:0 0 auto;width:50px;border:0;border-radius:10px;background:var(--gold);
       color:#241a05;font-size:20px;font-weight:700;cursor:pointer;line-height:1}
     #buy-countdown .cd-join-go:disabled{opacity:.5;cursor:default}
-    #buy-countdown .cd-join-check{display:flex;gap:9px;align-items:flex-start;margin:12px 2px 0;cursor:pointer;
-      font-family:var(--mono);font-size:12px;letter-spacing:.3px;color:rgba(232,217,181,.82);line-height:1.45}
-    #buy-countdown .cd-join-check input{margin-top:1px;width:16px;height:16px;accent-color:var(--gold);flex:0 0 auto}
-    #buy-countdown .cd-join-check b{color:var(--gold);font-weight:700}
+    #buy-countdown .cd-join-check{display:flex;gap:12px;align-items:flex-start;margin:12px 2px 0;cursor:pointer;
+      font-family:var(--body);font-size:12px;letter-spacing:0;color:rgba(232,217,181,.5);line-height:1.5}
+    #buy-countdown .cd-join-check b{font-weight:400;color:rgba(232,217,181,.9)}
+    #buy-countdown .cd-join-check a{color:inherit;white-space:nowrap;text-underline-offset:2px}
+    #buy-countdown .cd-join-check input{-webkit-appearance:none;appearance:none;flex:0 0 auto;position:relative;width:22px;height:22px;margin:0;
+      border-radius:6px;cursor:pointer;border:1.5px solid rgba(232,194,74,.75);background:rgba(0,0,0,.35);transition:background .15s,border-color .15s,box-shadow .15s}
+    #buy-countdown .cd-join-check input:checked{background:var(--gold);border-color:var(--gold)}
+    #buy-countdown .cd-join-check input:checked::after{content:"";position:absolute;left:7px;top:3px;width:5px;height:10px;border:solid #241a05;border-width:0 2px 2px 0;transform:rotate(45deg)}
+    #buy-countdown .cd-join-check input:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+    #buy-countdown .cd-join-check.need input{border-color:#e08a7d;box-shadow:0 0 0 3px rgba(224,138,125,.28)}
+    #buy-countdown .cd-join-pitch{font-family:var(--mono);font-size:12px;letter-spacing:.3px;color:rgba(232,217,181,.82);margin:12px 2px 0}
+    #buy-countdown .cd-join-pitch b{color:var(--gold);font-weight:700}
     #buy-countdown .cd-join-phonewrap{margin-top:9px}
     #buy-countdown .cd-join-fine{font-family:var(--mono);font-size:10px;letter-spacing:.4px;color:rgba(232,217,181,.4);margin:11px 2px 0}
     #buy-countdown .cd-join-error{color:#e08a7d;font-family:var(--mono);font-size:12px;margin:9px 2px 0}
@@ -154,13 +162,13 @@
                  autocomplete="tel" inputmode="tel" enterkeyhint="go" required aria-label="Mobile number"/>
           <button type="submit" class="cd-join-go" id="cd-join-go" aria-label="Sign up for texts">→</button>
         </div>
+        <div class="cd-join-pitch">Text me the drop link <b>10 minutes early</b></div>
         <label class="cd-join-check">
           <input type="checkbox" id="cd-sms-consent"/>
-          <span>Text me the drop link <b>10 minutes early</b></span>
+          <span><b>By checking this box, I agree to receive recurring automated drop texts from Wilhelm Cold Brew at the number provided.</b> Consent is not a condition of purchase. Message frequency varies. Msg and data rates may apply. Reply STOP to cancel, HELP for help. Privacy Policy: <a href="https://wilhelmcoldbrew.com/privacy/" target="_blank" rel="noopener">https://wilhelmcoldbrew.com/privacy/</a></span>
         </label>
         <input type="text" id="cd-hp" name="company" tabindex="-1" autocomplete="off" aria-hidden="true"
                style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0"/>
-        <div class="cd-join-fine">Drop-day alerts only. Reply STOP anytime. Msg &amp; data rates may apply.</div>
         <div class="cd-join-error" id="cd-join-error" hidden></div>
         <div class="cd-join-done" id="cd-join-done" hidden></div>
       </form>

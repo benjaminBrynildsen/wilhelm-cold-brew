@@ -389,6 +389,7 @@ function funnel(event, props) {
     card.dataset.wired = '1';
     const form = card.querySelector('.sms-card-form');
     const phoneEl = card.querySelector('.sms-phone');
+    const consentEl = card.querySelector('.sms-consent-box');
     const btn = card.querySelector('[data-sms-submit]');
     const errEl = card.querySelector('[data-sms-error]');
     const doneEl = card.querySelector('[data-sms-done]');
@@ -396,6 +397,8 @@ function funnel(event, props) {
     const BTN = btn ? btn.textContent : '';
     const showErr = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } };
     phoneEl.addEventListener('input', () => { if (errEl) { errEl.hidden = true; errEl.textContent = ''; } });
+    const consentLabel = consentEl ? consentEl.closest('.sms-consent') : null;
+    if (consentEl) consentEl.addEventListener('change', () => { if (consentLabel) consentLabel.classList.remove('need'); if (errEl) { errEl.hidden = true; errEl.textContent = ''; } });
     funnel('sms_card_shown', { variant: VARIANT });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -405,6 +408,9 @@ function funnel(event, props) {
       const ok = raw[0] === '+' ? (digits.length >= 8 && digits.length <= 15)
                                 : (digits.length === 10 || (digits.length === 11 && digits[0] === '1'));
       if (!ok) { showErr(raw ? 'That mobile number doesn’t look right.' : 'Enter your mobile number.'); try { phoneEl.focus({ preventScroll: true }); } catch (e2) { phoneEl.focus(); } return; }
+      // Texts need an explicit yes: the consent box starts unchecked and nothing is
+      // sent unless the visitor ticks it. No box on the page = no consent either.
+      if (!consentEl || !consentEl.checked) { if (consentLabel) consentLabel.classList.add('need'); showErr('Check the box above to agree to drop texts.'); return; }
       if (errEl) errEl.hidden = true;
       if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
       try {
@@ -415,7 +421,7 @@ function funnel(event, props) {
             // subscribe), so the server records it as 'sms_subscribed' rather than a
             // duplicate 'subscribed' — otherwise a brand-new joiner who also opts
             // into texts flips their Journey session to "on list already".
-            body: JSON.stringify({ email, phone: raw, smsConsent: true, smsOnly: true, variant: VARIANT, sessionId: (window.wilhelmSessionId || null) }),
+            body: JSON.stringify({ email, phone: raw, smsConsent: true, smsConsentBox: true, smsOnly: true, variant: VARIANT, sessionId: (window.wilhelmSessionId || null) }),
           });
           if (!res.ok) throw new Error('sms ' + res.status);
         }

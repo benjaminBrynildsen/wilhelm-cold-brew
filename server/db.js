@@ -161,6 +161,12 @@ export async function ensureSchema() {
     ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS sms_consent    BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS sms_consent_at TIMESTAMPTZ;
     ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS sms_synced_at  TIMESTAMPTZ;
+    -- Proof of SMS consent, kept with the number: the (hashed) IP it was given from
+    -- and HOW it was given — 'checkbox' = the visitor ticked the unchecked consent
+    -- box next to the full disclosure; 'button' = the older flow (disclosure shown,
+    -- consent given by pressing "Text me first").
+    ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS sms_consent_ip_hash TEXT;
+    ALTER TABLE subscribers ADD COLUMN IF NOT EXISTS sms_consent_method  TEXT;
     -- Manual archive (soft delete) — set when Ben removes someone from the list.
     -- Distinct from unsubscribed_at (their opt-out); archived rows are excluded
     -- from every active query but kept for restore/audit.

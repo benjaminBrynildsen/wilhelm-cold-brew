@@ -279,6 +279,36 @@ async function nextBatchLabel() {
   return n ? ('Batch ' + (n + 1)) : 'The next batch';
 }
 
+// The ad tags on the link this purchase came through, saved on the order at
+// checkout. The buy page sends whatever utm_* / click ids were in its URL; the
+// source also falls back to the cookie a vanity link (/buy-sms) drops, because
+// that link's tag is gone from the URL by the time they pay. Everything is
+// optional — an untagged purchase stores nulls. utm_source is kept short and
+// lowercase (it is grouped on); the names are stored as written.
+export function orderAttribution(body, cookies) {
+  const b = body || {};
+  const text = (v, n) => { const s = String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, n); return s || null; };
+  const src = String(b.utm_source || (cookies && cookies.wcb_src) || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
+  return {
+    utm_source: src || null,
+    utm_medium: text(b.utm_medium, 80),
+    utm_campaign: text(b.utm_campaign, 200),
+    utm_content: text(b.utm_content, 200),
+    utm_term: text(b.utm_term, 200),
+    twclid: text(b.twclid, 120),
+    fbclid: text(b.fbclid, 400),
+  };
+}
+
+// Create the pending order row for a checkout attempt, with its attribution.
+export async function insertPendingOrder(dropId, totalQty, variant, a) {
+  const r = await q(
+    `INSERT INTO orders (drop_id, quantity, variant, twclid, utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending') RETURNING id`,
+    [dropId, totalQty, variant, a.twclid, a.utm_source, a.utm_medium, a.utm_campaign, a.utm_content, a.utm_term, a.fbclid]);
+  return r.rows[0].id;
+}
+
 // What the buy page needs to render a purchasable drop. One shape for the real
 // storefront (/api/drop/current) and the admin preview, so they can't drift.
 function buyableShape(d, nextDropAt, nextBatch) {
@@ -446,11 +476,7 @@ export function mountCheckout(app, payLimit = (req, res, next) => next()) {
   // Attribution source for an order: an explicit utm_source sent from the buy
   // page if present, else the sticky first-party cookie a vanity link like
   // /buy-sms dropped on this device. Short, lowercased; null = untagged / direct.
-  const orderSource = (req) => {
-    const raw = (req.body && req.body.utm_source) || (req.cookies && req.cookies.wcb_src) || '';
-    const s = String(raw).toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
-    return s || null;
-  };
+  const orderSource = (req) => orderAttribution(req.body, req.cookies).utm_source;
 
   app.post('/api/pay/intent', payLimit, async (req, res) => {
     if (!stripe) return res.status(503).json({ error: 'payments not configured' });
@@ -471,11 +497,7 @@ export function mountCheckout(app, payLimit = (req, res, next) => next()) {
       const totalQty = lines.reduce((s, l) => s + l.qty, 0);
       const amount = lines.reduce((s, l) => s + l.qty * l.product.price_cents, 0) + SHIP_CENTS;
 
-      const order = await q(
-        `INSERT INTO orders (drop_id, quantity, variant, twclid, utm_source, status)
-         VALUES ($1,$2,$3,$4,$5,'pending') RETURNING id`,
-        [d.id, totalQty, variant, twclid, utmSource]);
-      const orderId = order.rows[0].id;
+      const orderId = await insertPendingOrder(d.id, totalQty, variant, orderAttribution(req.body, req.cookies));
       // Record line items for multi-product orders (legacy single lines have no id).
       for (const l of lines) {
         if (l.product.id == null) continue;
@@ -526,11 +548,7 @@ export function mountCheckout(app, payLimit = (req, res, next) => next()) {
       const twclid = req.body?.twclid ? String(req.body.twclid).slice(0, 120) : null;
       const utmSource = orderSource(req);
 
-      const order = await q(
-        `INSERT INTO orders (drop_id, quantity, variant, twclid, utm_source, status)
-         VALUES ($1,$2,$3,$4,$5,'pending') RETURNING id`,
-        [d.id, totalQty, variant, twclid, utmSource]);
-      const orderId = order.rows[0].id;
+      const orderId = await insertPendingOrder(d.id, totalQty, variant, orderAttribution(req.body, req.cookies));
       for (const l of lines) {
         if (l.product.id == null) continue;
         await q(`INSERT INTO order_items (order_id, product_id, name, unit_price_cents, quantity)

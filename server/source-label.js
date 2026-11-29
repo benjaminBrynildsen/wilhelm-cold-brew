@@ -30,6 +30,13 @@ export function signupSourceLabel({ utmSource, fbclid, twclid, rdtCid } = {}) {
   return null;
 }
 
+// A stable machine key for a source label, for the API ("Facebook" → "facebook",
+// "X profile link" → "x-profile-link", "a referral" → "referral"). Reports group
+// on this, so the same source always carries the same key.
+export function sourceKey(label) {
+  return String(label || '').toLowerCase().replace(/^(a|the) /, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'unknown';
+}
+
 // Which profile a /drinkup visitor tapped through from, so ONE good-looking link
 // can sit in the X, Facebook and Instagram bios and still be told apart. Read
 // from the page that sent them (the Referer) and, failing that, the app's own

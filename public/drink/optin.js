@@ -397,7 +397,8 @@ function funnel(event, props) {
     const BTN = btn ? btn.textContent : '';
     const showErr = (m) => { if (errEl) { errEl.textContent = m; errEl.hidden = false; } };
     phoneEl.addEventListener('input', () => { if (errEl) { errEl.hidden = true; errEl.textContent = ''; } });
-    if (consentEl) consentEl.addEventListener('change', () => { if (errEl) { errEl.hidden = true; errEl.textContent = ''; } });
+    const consentLabel = consentEl ? consentEl.closest('.sms-consent') : null;
+    if (consentEl) consentEl.addEventListener('change', () => { if (consentLabel) consentLabel.classList.remove('need'); if (errEl) { errEl.hidden = true; errEl.textContent = ''; } });
     funnel('sms_card_shown', { variant: VARIANT });
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -409,7 +410,7 @@ function funnel(event, props) {
       if (!ok) { showErr(raw ? 'That mobile number doesn’t look right.' : 'Enter your mobile number.'); try { phoneEl.focus({ preventScroll: true }); } catch (e2) { phoneEl.focus(); } return; }
       // Texts need an explicit yes: the consent box starts unchecked and nothing is
       // sent unless the visitor ticks it. No box on the page = no consent either.
-      if (!consentEl || !consentEl.checked) { showErr('Check the box above to agree to drop texts.'); return; }
+      if (!consentEl || !consentEl.checked) { if (consentLabel) consentLabel.classList.add('need'); showErr('Check the box above to agree to drop texts.'); return; }
       if (errEl) errEl.hidden = true;
       if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
       try {

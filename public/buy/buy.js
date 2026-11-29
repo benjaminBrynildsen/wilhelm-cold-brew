@@ -284,6 +284,7 @@
     function showErr(m) { if (errEl) { errEl.textContent = m; errEl.hidden = false; } }
     // Recognized visitor: hide the email field, show the "we've got your email" note.
     if (token) { if (emailEl) emailEl.hidden = true; if (known) known.hidden = false; }
+    if (consent) consent.addEventListener('change', function () { consent.parentNode.classList.remove('need'); if (errEl) errEl.hidden = true; });
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       if (errEl) errEl.hidden = true;
@@ -293,7 +294,7 @@
       var email = (emailEl && !emailEl.hidden) ? (emailEl.value || '').trim() : '';
       if (!token && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { showErr('Enter a valid email.'); emailEl.focus(); return; }
       if (!phoneOk) { showErr('Enter a valid mobile number.'); phoneEl.focus(); return; }
-      if (!consent || !consent.checked) { showErr('Check the box to agree to drop texts.'); return; }
+      if (!consent || !consent.checked) { if (consent) consent.parentNode.classList.add('need'); showErr('Check the box to agree to drop texts.'); return; }
       go.disabled = true;
       var base = { phone: raw, smsConsent: true, smsConsentBox: true, variant: variant(), sessionId: (window.wilhelmSessionId || null),
                    hp: hp ? hp.value : '', elapsed_ms: Date.now() - openedAt, twclid: twclid() };

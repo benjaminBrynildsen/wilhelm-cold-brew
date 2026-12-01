@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full = everything incl. a test signup; timing = response times only (read-only, no signup, no ad-pixel events)"
+        description: "full = everything incl. a test signup; timing = response times only (read-only, no signup, no ad-pixel events); security = read-only exposure scan (statuses only, never prints file contents)"
         type: choice
-        options: [full, timing]
+        options: [full, timing, security]
         default: full
   push:
     branches: [master]
@@ -44,8 +44,54 @@ jobs:
             curl -sS -o f.tmp "$B$p"; echo "BUILD $p bytes=$(wc -c < f.tmp) sha=$(sha256sum f.tmp | cut -c1-16)"
           done
           curl -sS -A "$UA" -o d.html "$B/drink/?preview=1"; echo "DRINK_CONSENT_BOXES=$(grep -c 'sms-consent-box' d.html || true)"
+      - name: security exposure scan (read-only; prints status + size only, never contents)
+        if: ${{ inputs.mode == 'security' }}
+        run: |
+          B='https://wilhelmcoldbrew.com'
+          UA='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+          # This repo's Actions logs are public, so a body is NEVER printed: only
+          # the status code, byte count and content type. 200 on any of these would
+          # mean a file is being served that should not be.
+          echo "--- files a scanner looks for (expect 404)"
+          for p in /.git/HEAD /.git/config /.git/index /.gitignore /.env /.env.local /.env.production /.env.staging /.env.development /.env.bak \
+                   /package.json /package-lock.json /render.yaml /README.md /server/index.js /server/db.js /server/admin.js /docs/BOT-API.md \
+                   /node_modules/express/package.json /.github/workflows/prod-check.yml /test/register.mjs \
+                   /backup.sql /dump.sql /db.sql /database.sql /backup.zip /site.zip /config.json /config.yml /.DS_Store /.htaccess /.aws/credentials /.ssh/id_rsa \
+                   /phpinfo.php /wp-login.php /wp-config.php /server-status /admin/admin.js.map /buy/buy.js.map /drink/BACKEND_CONTRACT.md /.well-known/security.txt; do
+            curl -sS -A "$UA" --path-as-is -o /dev/null -w "FILE %{http_code} bytes=%{size_download} type=%{content_type} $p\n" "$B$p" || echo "FILE ERR $p"
+          done
+          echo "--- path traversal out of the public folder (expect 400/403/404, never 200)"
+          for p in '/..%2f..%2fpackage.json' '/%2e%2e/%2e%2e/package.json' '/drink/..%2f..%2fserver/index.js' '/assets/%2e%2e/%2e%2e/package.json' '/drink/%2e%2e%2f%2e%2e%2f.env' '/....//....//package.json' '/drink/..%5c..%5cpackage.json' '/%252e%252e/package.json'; do
+            curl -sS -A "$UA" --path-as-is -o /dev/null -w "TRAVERSAL %{http_code} bytes=%{size_download} $p\n" "$B$p" || echo "TRAVERSAL ERR $p"
+          done
+          echo "--- admin data without logging in (expect 401)"
+          for p in /api/admin/overview /api/admin/orders /api/admin/subscribers /api/admin/orders/attribution /api/admin/orders/usps.csv /api/admin/orders/pirateship.csv \
+                   /api/admin/sms/contacts /api/admin/drops /api/admin/traffic /api/admin/journey /api/admin/signups-today /api/admin/bot/manifest /api/admin/thankyou \
+                   /api/admin/refund-requests /api/admin/settings/usps-dims /api/admin/push/public-key /api/portal/overview '/buy-preview?drop=1' '/api/admin/drops/1/preview'; do
+            curl -sS -A "$UA" -o /dev/null -w "NOAUTH %{http_code} bytes=%{size_download} $p\n" "$B$p" || echo "NOAUTH ERR $p"
+          done
+          curl -sS -A "$UA" -o /dev/null -w "NOAUTH %{http_code} POST /api/admin/rosql (no token)\n" -X POST -H 'Content-Type: application/json' -d '{"sql":"select 1"}' "$B/api/admin/rosql"
+          curl -sS -A "$UA" -o /dev/null -w "NOAUTH %{http_code} POST /api/admin/drops (no login)\n" -X POST -H 'Content-Type: application/json' -d '{}' "$B/api/admin/drops"
+          curl -sS -A "$UA" -o /dev/null -w "NOAUTH %{http_code} GET /api/admin/orders with a forged unsigned cookie\n" -H 'Cookie: wilhelm_admin=ok' "$B/api/admin/orders"
+          echo "--- committed dev-default credentials (expect 401)"
+          curl -sS -o /dev/null -w "DEFAULT_PASSWORD_LOGIN %{http_code}\n" -X POST -H 'Content-Type: application/json' -d '{"password":"wilhelm-admin"}' "$B/api/admin/login"
+          curl -sS -o /dev/null -w "DEFAULT_API_KEY %{http_code}\n" -H 'x-admin-key: wilhelm-admin-key' "$B/api/admin/signups-today"
+          echo "--- response headers"
+          for p in /drink/ /admin/ /buy/ /api/admin/me; do
+            echo "HEADERS $p"; curl -sS -A "$UA" -o /dev/null -D - "$B$p" | grep -iE '^(strict-transport-security|x-frame-options|x-content-type-options|content-security-policy|referrer-policy|permissions-policy|x-powered-by|server|access-control-allow-origin|set-cookie):' | sed -E 's/(set-cookie: [^=]+=)[^;]*/\1<redacted>/I; s/^/  /'
+          done
+          echo "--- does the API answer another website's browser? (expect no access-control-allow-origin)"
+          curl -sS -A "$UA" -o /dev/null -D - -H 'Origin: https://evil.example' "$B/api/admin/me" | grep -i '^access-control' | sed 's/^/  CORS /' || true
+          curl -sS -A "$UA" -o /dev/null -D - -X OPTIONS -H 'Origin: https://evil.example' -H 'Access-Control-Request-Method: POST' "$B/api/admin/login" | grep -iE '^(HTTP|access-control)' | sed 's/^/  PREFLIGHT /' || true
+          echo "--- plain http redirects to https?"
+          curl -sS -A "$UA" -o /dev/null -w "HTTP_TO_HTTPS %{http_code} -> %{redirect_url}\n" "http://wilhelmcoldbrew.com/drink/" || true
+          echo "--- order lookup with a guessed id (expect 404)"
+          for p in /api/order/1 /api/order/by-intent/1 /api/order/cs_test_guess /api/order/by-intent/pi_guess; do
+            curl -sS -A "$UA" -o /dev/null -w "ORDER_GUESS %{http_code} bytes=%{size_download} $p\n" "$B$p"
+          done
+          echo "SCAN_DONE"
       - name: REAL browser signup on prod (JS errors, split config, full form flow)
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         run: |
           npm install playwright-core@1 --no-save --silent
           node - <<'EOF'
@@ -84,7 +130,7 @@ jobs:
           })().catch((e) => { console.log('FATAL', String(e).slice(0, 500)); process.exit(1); });
           EOF
       - name: is the latest admin build live? (deploy freshness check)
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         run: |
           B='https://wilhelmcoldbrew.com'
           # Grep the served admin bundle for markers of the two newest features.
@@ -97,7 +143,7 @@ jobs:
           curl -sS -o bc.css "$B/admin/index.html"
           grep -q 'redbadge\[hidden\]' bc.css && echo 'BADGE_FIX=LIVE' || echo 'BADGE_FIX=NOT_YET'
       - name: security — are default admin credentials live on prod? (read-only)
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         run: |
           B='https://wilhelmcoldbrew.com'
           # A SAFE, read-only probe: does the committed dev default password / API
@@ -111,7 +157,7 @@ jobs:
           echo "DEFAULT_API_KEY_ACCESS=$KEY (401=safe/overridden, 200=VULNERABLE)"
           if [ "$PW" = "200" ] || [ "$KEY" = "200" ]; then echo "RESULT=DEFAULTS_LIVE_SET_SECRETS_BEFORE_DEPLOY"; else echo "RESULT=DEFAULTS_ALREADY_OVERRIDDEN_SAFE_TO_DEPLOY"; fi
       - name: time the landing route repeatedly (is /drink slow to serve?)
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         run: |
           UA='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1'
           B='https://wilhelmcoldbrew.com'
@@ -121,7 +167,7 @@ jobs:
             curl -sS -A "$UA" -o /dev/null -w "batches  t=%{time_total}s\n" "$B/api/batches"
           done
       - name: probe public surface like an X ad click
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         run: |
           set -x
           UA='Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1'
@@ -147,7 +193,7 @@ jobs:
             -d '{"email":"wilhelm-prod-probe-test-${{ github.run_id }}@example.com","variant":"probe","sessionId":"s_prodprobe_ci","utm_source":"probe","utm_medium":"ci"}' \
             "$B/api/subscribe"; echo
       - name: read-only funnel queries (only if a DATABASE_URL secret exists)
-        if: ${{ inputs.mode != 'timing' }}
+        if: ${{ inputs.mode != 'timing' && inputs.mode != 'security' }}
         env:
           DB_URL: ${{ secrets.DATABASE_URL }}
         run: |

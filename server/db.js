@@ -349,6 +349,12 @@ export async function ensureSchema() {
     -- Which cask this batch was aged in, e.g. "Willett bourbon barrel". Shown
     -- on the drop's article and on Batch Notes.
     ALTER TABLE drops ADD COLUMN IF NOT EXISTS barrel    TEXT;
+    -- Sell-through: the email list size at the moment the drop went live, saved
+    -- once so the figure does not move as the list keeps growing. list_size_at is
+    -- when it was saved; list_size_manual marks a number typed in by hand.
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size        INTEGER;
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_at     TIMESTAMPTZ;
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_manual BOOLEAN NOT NULL DEFAULT FALSE;
 
     -- Orders against a drop. status: pending (checkout created) | paid | failed | refunded.
     CREATE TABLE IF NOT EXISTS orders (

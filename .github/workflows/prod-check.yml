@@ -13,7 +13,9 @@ on:
         default: full
   push:
     branches: [master]
-    paths: ['.github/workflows/prod-check.yml', '.github/prodcheck.trigger']
+    # Only the trigger file starts a run on push. Editing this workflow no longer
+    # does, so a deploy that touches it cannot fire the full check's test signup.
+    paths: ['.github/prodcheck.trigger']
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -27,7 +29,7 @@ jobs:
           date -u +"NOW_UTC=%Y-%m-%dT%H:%M:%SZ"
           : > t.txt
           for i in 1 2 3 4 5 6 7 8; do
-            for p in /healthz '/drink/?preview=1' '/buy/?preview=1' /api/drop/current /api/batches /api/config /admin/ /admin/admin.js /api/admin/me /api/admin/webauthn/available /meta-pixel.js; do
+            for p in /healthz '/drink/?preview=1' '/buy/?preview=1' /api/drop/current /api/batches /api/config /admin/ /admin/admin.js /api/admin/me /api/admin/webauthn/available /meta-pixel.js /api/health /api/admin/sellthrough /api/admin/diag/db; do
               curl -sS -A "$UA" -o /dev/null -w "$p %{http_code} %{time_starttransfer} %{time_total}\n" "$B$p" >> t.txt || echo "$p ERR 0 0" >> t.txt
             done
             sleep 2

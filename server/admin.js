@@ -4,7 +4,10 @@ import express from 'express';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { resolveSecret, safeEqual, rateLimit } from './security.js';
 import { buildAttribution } from './attribution.js';
-import { q, pool } from './db.js';
+import { buildSellThrough, saveDropListSize, LIST_WHERE } from './sellthrough.js';
+// Everything in the admin runs on the admin's own connection pool, so a slow
+// report can never take connections away from the storefront (see db.js).
+import { qAdmin as q, adminPool as pool, dbStats, q as qSite } from './db.js';
 import { getBanditReport, bustBanditCache, BANDIT_DEFAULTS } from './bandit.js';
 import { syncInbox, inboxSyncState } from './inbox.js';
 import { mailReady, sendBulk, sendWelcome, sendShippingNotice, renderShippingEmail, renderShippingEmailWith, getShipTemplate, SHIP_EMAIL_DEFAULTS } from './mailer.js';
@@ -504,6 +507,7 @@ export function mountAdmin(app) {
         { path: 'GET /api/admin/email/history  &  /api/admin/email/blasts', desc: 'Email send + open stats.' },
         { path: 'GET /api/admin/journal  &  /api/admin/journal/:id  &  /api/admin/journal/drops', desc: 'Ledger articles (list / one / linkable drops).' },
         { path: 'GET /api/admin/orders/attribution?dropId=&from=YYYY-MM-DD&to=YYYY-MM-DD&by=signup|order&daily=1', desc: 'Buyer attribution by ad source. Paid orders, unique buyers, bottles and revenueCents grouped by where the buyer originally signed up (sources[] with key + label, e.g. facebook / x / reddit / direct / no-signup), each with campaigns[] (campaign, adSet) and ads[]. Filter by dropId and/or a paid-date range (U.S. Central, inclusive). daily=1 adds days[] with per-day totals and per-source rows — use from=to=one day, or a range, for daily cost per buyer. by=order groups by the tags on the buy link instead. Aggregates only: no emails, names or addresses. Comp and fully refunded orders are excluded; revenue is net of partial refunds and includes shipping.' },
+        { path: 'GET /api/admin/sellthrough', desc: 'Sell-through per drop, newest first: listSize (email list size saved when the drop went live), bottles + orders (paid only; refunded, canceled and comp left out), sellThroughPct (bottles / list size, one decimal), soldOut. Counts only.' },
         { path: 'GET /api/admin/orders/packing.html?dropId=', desc: 'Printable per-bottle packing list (HTML).' },
         { path: 'GET /api/admin/orders/pirateship.csv | usps.csv ?dropId=&scope=&split=', desc: 'Shipping label exports (CSV). USPS rows carry Length/Width/Height by boxes per parcel (sizes: GET /api/admin/settings/usps-dims; changing them is admin-only).' },
       ],
@@ -2846,6 +2850,74 @@ export function mountAdmin(app) {
   // Aggregates only — no emails, names or addresses — so the bot may read it.
   // Comp/manual orders and fully refunded orders are left out; revenue is what was
   // charged (shipping included) minus any partial refund.
+  // Sell-through per drop: email list size when it went out, bottles sold, paid
+  // orders and bottles ÷ list as a percentage, plus whether it sold out. One row
+  // per drop that has gone out, newest first. "Sold" means paid: refunded,
+  // failed and abandoned orders are left out, and so are comp orders (free
+  // bottles are not sales), which are reported separately as compBottles.
+  // Counts only — no customer details — so the bot may read it.
+  app.get('/api/admin/sellthrough', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const drops = (await q(
+        `SELECT id, name, status, bottle_cap, opens_at, created_at, list_size, list_size_at, list_size_manual
+           FROM drops WHERE status <> 'scheduled'`)).rows;
+      const [orderAgg, productCaps] = await Promise.all([
+        q(`SELECT drop_id, (manual IS TRUE) AS comp, COUNT(*)::int AS orders,
+                  COALESCE(SUM(quantity), 0)::int AS bottles, MIN(COALESCE(paid_at, created_at)) AS first_paid
+             FROM orders WHERE status = 'paid' AND drop_id IS NOT NULL
+            GROUP BY drop_id, (manual IS TRUE)`),
+        q(`SELECT drop_id, COUNT(*)::int AS n, COALESCE(SUM(bottle_cap), 0)::int AS cap FROM drop_products GROUP BY drop_id`),
+      ]);
+      // Signup dates are only needed to estimate drops with no saved list size.
+      const subscribers = drops.some((d) => d.list_size == null)
+        ? (await q(`SELECT created_at, unsubscribed_at FROM subscribers
+                     WHERE archived_at IS NULL AND ip_hash NOT IN (SELECT ip_hash FROM internal_ips)`)).rows
+        : [];
+      const listNow = (await q(`SELECT COUNT(*)::int AS n FROM subscribers WHERE ${LIST_WHERE}`)).rows[0].n;
+      res.set('Cache-Control', 'no-store');
+      res.json({ listSizeNow: listNow, drops: buildSellThrough({ drops, orderAgg: orderAgg.rows, productCaps: productCaps.rows, subscribers }) });
+    } catch (e) { console.error('[sellthrough]', e); res.status(500).json({ error: e.message }); }
+  });
+
+  // Correct a drop's list size by hand (e.g. from the email tool's own send
+  // count). An empty value clears it, which falls back to the estimate.
+  app.post('/api/admin/drops/:id/list-size', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (!(id > 0)) return res.status(400).json({ error: 'bad drop id' });
+      const raw = req.body?.listSize;
+      const clear = raw == null || String(raw).trim() === '';
+      const n = clear ? null : Number(String(raw).replace(/,/g, '').trim());
+      if (!clear && (!Number.isInteger(n) || n <= 0 || n > 10_000_000)) return res.status(400).json({ error: 'list size must be a whole number above 0' });
+      const r = await q(`UPDATE drops SET list_size = $1, list_size_manual = $2 WHERE id = $3 RETURNING id`, [n, !clear, id]);
+      if (!r.rows.length) return res.status(404).json({ error: 'no such drop' });
+      res.json({ ok: true, listSize: n });
+    } catch (e) { console.error('[drops/list-size]', e); res.status(500).json({ error: e.message }); }
+  });
+
+  // Is the database keeping up? Connection-pool state, the queries that recently
+  // ran slow (or failed for want of a connection), and what the database is
+  // running right now. For diagnosing "the admin is slow / HTTP 500" — read-only,
+  // SQL text only (values travel separately as $1, $2 … and are not shown).
+  app.get('/api/admin/diag/db', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    const out = dbStats();
+    try {
+      // Asked on the storefront pool so it still answers when the admin pool is busy.
+      out.running = (await qSite(
+        `SELECT state, wait_event_type AS waiting_on,
+                COALESCE(EXTRACT(EPOCH FROM (now() - query_start)), 0)::int AS seconds,
+                LEFT(regexp_replace(query, '\\s+', ' ', 'g'), 160) AS sql
+           FROM pg_stat_activity
+          WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle'
+          ORDER BY query_start NULLS LAST LIMIT 40`)).rows;
+    } catch (e) { out.running = null; out.runningError = e.message; }
+    res.set('Cache-Control', 'no-store');
+    res.json(out);
+  });
+
   app.get('/api/admin/orders/attribution', async (req, res) => {
     if (!requireAdmin(req, res)) return;
     try {
@@ -4569,7 +4641,11 @@ export function mountAdmin(app) {
       if (status === 'live') await q(`UPDATE drops SET status='closed' WHERE status='live' AND id <> $1`, [id]);
       await q(`UPDATE drops SET status=$1 WHERE id=$2`, [status, id]);
       // Push the owners when a batch actually BECOMES live (not on a repeat tap).
-      if (status === 'live' && before && before.status !== 'live') notifyDropLive({ id, name: before.name }, 'manual');
+      if (status === 'live' && before && before.status !== 'live') {
+        // Freeze the email list size on the drop as it goes out (for sell-through).
+        await saveDropListSize(id, q);
+        notifyDropLive({ id, name: before.name }, 'manual');
+      }
       res.json({ ok: true });
     } catch (e) { console.error('[drops/status]', e); res.status(500).json({ error: e.message }); }
   });

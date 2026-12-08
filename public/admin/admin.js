@@ -53,7 +53,12 @@ const srcName = (s) => SOURCE_NAMES[String(s || '').toLowerCase()] || s;
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({ credentials: 'include' }, opts || {}));
   if (r.status === 401) { state.authed = false; renderLogin(); throw new Error('unauthorized'); }
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  if (!r.ok) {
+    // Say what the server said went wrong, not just the status number.
+    let why = '';
+    try { const j = await r.json(); why = (j && j.error) ? String(j.error).slice(0, 160) : ''; } catch (e) {}
+    throw new Error('HTTP ' + r.status + (why ? ' (' + why + ')' : ''));
+  }
   const ct = r.headers.get('content-type') || '';
   return ct.includes('json') ? r.json() : r.text();
 }
@@ -2092,11 +2097,12 @@ async function showOrders() {
     if (state.ordersDrop === null) state.ordersDrop = currentBatch();
     else if (state.ordersDrop && !dd.drops.some((d) => String(d.id) === String(state.ordersDrop))) state.ordersDrop = currentBatch();
     const dropQ = state.ordersDrop ? ('?dropId=' + encodeURIComponent(state.ordersDrop)) : '';
-    const [o, shipTpl, speed, bySource] = await Promise.all([
+    const [o, shipTpl, speed, bySource, sellThrough] = await Promise.all([
       api('/api/admin/orders' + dropQ),
       api('/api/admin/ship-email').catch(() => null),
       api('/api/admin/orders/speed').catch(() => null),
       api('/api/admin/orders/by-source' + dropQ).catch(() => null),
+      api('/api/admin/sellthrough').catch(() => null),
     ]);
     // Purchases attributed to the SMS buy link (/buy-sms) vs everything else.
     const srcList = (bySource && bySource.sources) || [];
@@ -2137,9 +2143,74 @@ async function showOrders() {
           <td>${dropActions(d)}</td></tr>`).join('')
       : '<tr><td class="note" colspan="6">No drops yet — create one below.</td></tr>';
 
+    // ── Sell-through ─────────────────────────────────────────────────────────
+    // Bottles sold ÷ the email list size when the drop went out. Four numbers for
+    // the drop being viewed, then every drop side by side, newest first. Lives in
+    // its own "Sell-through" sub-tab, the last one on the Orders page.
+    const stHtml = (() => {
+      const all = (sellThrough && sellThrough.drops) || [];
+      if (!sellThrough) return '<h3 style="margin-top:0">Sell-through</h3><div class="note" style="margin-bottom:22px">Couldn’t load sell-through.</div>';
+      const pct = (r) => (r.sellThroughPct == null ? '—' : r.sellThroughPct.toFixed(1) + '%');
+      const day = (iso) => (iso ? new Date(iso).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' }) : '—');
+      const est = (r) => r.listSizeSource === 'estimate';
+      const list = (r) => (r.listSize == null ? '—' : (est(r) ? '<span title="Estimate — worked out from signup dates, not saved at the time">≈</span>' : '') + num(r.listSize));
+      // plain = a bare pencil that sits inside a line of text (phone rows) instead of a boxed button.
+      const edit = (r, plain) => `<button class="${plain ? '' : 'btn ghost '}st-edit" data-id="${r.id}" data-name="${esc(r.name || 'this drop')}" data-cur="${r.listSize == null ? '' : r.listSize}" style="${plain ? 'background:none;border:0;padding:0 2px;color:var(--gold);font:inherit;cursor:pointer' : 'padding:0 7px'}" title="Correct the list size for this drop">✎</button>`;
+      const outcome = (r) => (r.soldOut
+        ? '<span style="color:var(--good);font-weight:600">Sold out</span>'
+        : (r.status === 'live'
+          ? `<span style="color:var(--gold)">Live</span> <span class="note">· ${num(Math.max(0, r.cap - r.bottles - r.compBottles))} left</span>`
+          : `No <span class="note">· ${num(Math.max(0, r.cap - r.bottles - r.compBottles))} left</span>`));
+      const source = (r) => (r.listSizeSource === 'saved' ? 'saved when the drop went live'
+        : r.listSizeSource === 'manual' ? 'entered by hand'
+        : r.listSizeSource === 'estimate' ? 'estimate from signup dates'
+        : 'not known for this drop');
+
+      // The four numbers for the drop being viewed.
+      const cur = scoped ? all.find((r) => String(r.id) === String(state.ordersDrop)) : null;
+      let top = '';
+      if (cur) {
+        top = `<div class="cards">
+          <div class="card"><div class="k">Email list size</div><div class="v">${list(cur)} ${edit(cur)}</div><div class="k2">${source(cur)}</div></div>
+          <div class="card"><div class="k">Bottles sold</div><div class="v">${num(cur.bottles)}</div><div class="k2">on paid orders${cur.compBottles ? ` · ${num(cur.compBottles)} comp bottle${cur.compBottles === 1 ? '' : 's'} not counted` : ''}</div></div>
+          <div class="card"><div class="k">Orders</div><div class="v">${num(cur.orders)}</div><div class="k2">paid · refunded and canceled left out</div></div>
+          <div class="card"><div class="k">Sell-through</div><div class="v">${pct(cur)}</div><div class="k2">${cur.listSize ? `${num(cur.bottles)} bottle${cur.bottles === 1 ? '' : 's'} ÷ ${num(cur.listSize)} on the list` : 'needs a list size'}</div></div>
+        </div>`;
+      } else if (scoped) {
+        top = `<div class="note" style="margin-bottom:14px">This drop hasn’t gone out yet. Its list size is saved the moment it goes live${sellThrough.listSizeNow != null ? ` (the list is ${num(sellThrough.listSizeNow)} right now)` : ''}.</div>`;
+      }
+
+      // Every drop, newest first.
+      const LIMIT = 8;
+      const rows = state.stAll ? all : all.slice(0, LIMIT);
+      const isCur = (r) => cur && String(r.id) === String(cur.id);
+      const narrow = window.matchMedia && window.matchMedia('(max-width: 700px)').matches;
+      let table;
+      if (!all.length) table = '<div class="note">No drops have gone out yet.</div>';
+      else if (narrow) {
+        table = rows.map((r) => `<div style="padding:10px 8px;border-bottom:1px solid var(--line);${isCur(r) ? 'background:rgba(232,194,74,.07);' : ''}">
+            <div style="display:flex;gap:10px;align-items:baseline"><div style="flex:1;min-width:0"><b>${esc(r.name || '(unnamed)')}</b> <span class="note">· ${day(r.date)}</span></div><div style="white-space:nowrap;font-weight:700;font-variant-numeric:tabular-nums">${pct(r)}</div></div>
+            <div class="note" style="margin-top:3px">${list(r)} on list ${edit(r, true)} · ${num(r.bottles)} bottle${r.bottles === 1 ? '' : 's'} · ${num(r.orders)} order${r.orders === 1 ? '' : 's'} · ${outcome(r)}</div></div>`).join('');
+      } else {
+        table = `<div style="overflow-x:auto"><table class="chanconv" style="min-width:560px">
+          <thead><tr><th>Batch</th><th>Drop date</th><th class="num">List size</th><th class="num">Bottles</th><th class="num">Orders</th><th class="num">Sell-through</th><th>Sold out?</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr style="${isCur(r) ? 'background:rgba(232,194,74,.07)' : ''}">
+            <td>${esc(r.name || '(unnamed)')}</td><td>${day(r.date)}</td>
+            <td class="num">${list(r)} ${edit(r)}</td><td class="num">${num(r.bottles)}</td><td class="num">${num(r.orders)}</td>
+            <td class="num" style="font-weight:700">${pct(r)}</td><td>${outcome(r)}</td></tr>`).join('')}</tbody></table></div>`;
+      }
+      const more = all.length > LIMIT ? `<button class="btn ghost sm" id="st-more" style="margin-top:8px">${state.stAll ? 'Show fewer' : `Show all ${num(all.length)} drops`}</button>` : '';
+      const anyEst = all.some(est);
+      return `<h3 style="margin-top:0">Sell-through <span class="note">— bottles sold ÷ email list size when the drop went out</span></h3>
+        ${top}
+        <h3 style="margin-top:4px;font-size:15px">Every drop, newest first</h3>
+        ${table}${more}
+        <div class="note" style="margin:8px 0 22px">Bottles and orders count paid orders only: refunded, canceled and comp orders are left out. The list size is saved on the drop when it goes live, so it doesn’t change as the list grows.${anyEst ? ' ≈ marks an estimate for a drop that went out before that was saved, worked out from who was signed up at the time; tap ✎ to enter the real number.' : ''}</div>`;
+    })();
+
     // Sub-tabs — the Orders page is long, so split it into sections you can jump
     // to. Toggled by show/hide (below), so every section stays wired.
-    const SUBS = [['summary', 'Summary'], ['orders', 'Orders'], ['refunds', 'Refunds'], ['shipping', 'Shipping'], ['batches', 'Batches'], ['races', '🏁 Races']];
+    const SUBS = [['summary', 'Summary'], ['orders', 'Orders'], ['refunds', 'Refunds'], ['shipping', 'Shipping'], ['batches', 'Batches'], ['races', '🏁 Races'], ['sellthrough', 'Sell-through']];
     if (!SUBS.some(([k]) => k === state.ordersSub)) state.ordersSub = 'summary';
     const dsp = (k) => (state.ordersSub === k ? '' : 'none');
     const subBar = `<div class="winbar osubbar" style="margin:2px 0 16px">${SUBS.map(([k, l]) =>
@@ -2347,6 +2418,10 @@ async function showOrders() {
       ${renderRaces(speed)}
       </div>
 
+      <div class="osec" data-sec="sellthrough" style="display:${dsp('sellthrough')}">
+      ${stHtml}
+      </div>
+
       <div class="osec" data-sec="batches" style="display:${dsp('batches')}">
       <h3>Drops</h3>
       <table><thead><tr><th>Name</th><th class="num">Price</th><th class="num">Sold</th><th>Status</th><th>Opens</th><th></th></tr></thead>
@@ -2439,6 +2514,19 @@ async function showOrders() {
 
     const odSel = document.getElementById('ordersDrop');
     if (odSel) odSel.addEventListener('change', (e) => { state.ordersDrop = e.target.value; showOrders(); });
+    // Sell-through: show all drops / correct a drop's list size by hand.
+    const stMore = document.getElementById('st-more');
+    if (stMore) stMore.addEventListener('click', () => { state.stAll = !state.stAll; showOrders(); });
+    document.querySelectorAll('.st-edit').forEach((btn) => btn.addEventListener('click', async () => {
+      const v = prompt(`Email list size when ${btn.dataset.name} went out.\nLeave it empty to go back to the estimate.`, btn.dataset.cur || '');
+      if (v === null) return;
+      try {
+        await api('/api/admin/drops/' + encodeURIComponent(btn.dataset.id) + '/list-size', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ listSize: v.trim() }),
+        });
+        showOrders();
+      } catch (e) { alert('Couldn’t save the list size: ' + e.message); }
+    }));
 
     // ── Buyers by ad source ──────────────────────────────────────────────────
     // Paid orders credited to the ad the buyer first signed up from (or, on the

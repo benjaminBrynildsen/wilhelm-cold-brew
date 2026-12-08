@@ -20,7 +20,52 @@ export const pool = new pg.Pool({
 
 pool.on('error', (err) => console.error('[pg-pool] idle client error:', err.message));
 
-export const q = (text, params) => pool.query(text, params);
+// The admin dashboard gets its OWN connections. Its reports run heavy
+// aggregate queries, a single tab fires many at once, and when they shared the
+// pool above they could hold every connection — the storefront (/buy, /drink,
+// checkout) then waited 10s for one and answered 500. With a separate pool the
+// worst a slow report can do is make the admin wait. Admin requests queue for
+// a connection (60s) instead of failing after 10.
+export const adminPool = new pg.Pool({
+  connectionString,
+  ssl,
+  max: 6,
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 60_000,
+});
+adminPool.on('error', (err) => console.error('[pg-pool] idle admin client error:', err.message));
+
+// Slow-query log. Any query over SLOW_QUERY_MS (default 1.5s), and any query
+// that failed because no connection came free, is written to the server log and
+// kept in a short in-memory list the admin can read (GET /api/admin/diag/db).
+// Only the SQL text is recorded — values are passed separately as $1, $2 … and
+// never appear, so no customer data lands in the log.
+const SLOW_MS = Number(process.env.SLOW_QUERY_MS) || 1500;
+const slowLog = [];
+function timed(p, name) {
+  return (text, params) => {
+    const t0 = Date.now();
+    const note = (err) => {
+      const ms = Date.now() - t0;
+      const starved = !!err && /timeout exceeded when trying to connect|Connection terminated/i.test(String(err.message || ''));
+      if (ms < SLOW_MS && !starved) return;
+      const sql = String(typeof text === 'string' ? text : (text && text.text) || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const row = { at: new Date().toISOString(), pool: name, ms, waiting: p.waitingCount || 0, error: starved ? String(err.message).slice(0, 80) : null, sql };
+      slowLog.push(row); if (slowLog.length > 80) slowLog.shift();
+      console.warn(`[slow-query] ${name} ${ms}ms waiting=${row.waiting}${row.error ? ' ERROR ' + row.error : ''} :: ${sql}`);
+    };
+    return p.query(text, params).then((r) => { note(null); return r; }, (e) => { note(e); throw e; });
+  };
+}
+
+export const q = timed(pool, 'site');
+export const qAdmin = timed(adminPool, 'admin');
+
+// Connection-pool state and the recent slow queries, for the admin diagnostic.
+export function dbStats() {
+  const s = (p) => ({ max: p.options?.max ?? null, open: p.totalCount || 0, idle: p.idleCount || 0, waiting: p.waitingCount || 0 });
+  return { slowQueryMs: SLOW_MS, site: s(pool), admin: s(adminPool), slow: slowLog.slice().reverse() };
+}
 
 export async function ensureSchema() {
   await q(`
@@ -304,6 +349,12 @@ export async function ensureSchema() {
     -- Which cask this batch was aged in, e.g. "Willett bourbon barrel". Shown
     -- on the drop's article and on Batch Notes.
     ALTER TABLE drops ADD COLUMN IF NOT EXISTS barrel    TEXT;
+    -- Sell-through: the email list size at the moment the drop went live, saved
+    -- once so the figure does not move as the list keeps growing. list_size_at is
+    -- when it was saved; list_size_manual marks a number typed in by hand.
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size        INTEGER;
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_at     TIMESTAMPTZ;
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_manual BOOLEAN NOT NULL DEFAULT FALSE;
 
     -- Orders against a drop. status: pending (checkout created) | paid | failed | refunded.
     CREATE TABLE IF NOT EXISTS orders (

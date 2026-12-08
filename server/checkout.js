@@ -6,6 +6,7 @@ import { q } from './db.js';
 import { sendOrderConfirmation, sendOrderAlert } from './mailer.js';
 import { pushToOwners } from './notify.js';
 import { awardPurchase } from './points.js';
+import { saveDropListSize } from './sellthrough.js';
 
 const SITE = process.env.SITE_URL || 'https://wilhelmcoldbrew.com';
 export const SHIP_CENTS = parseInt(process.env.SHIP_CENTS || '800', 10); // flat US shipping (per order)
@@ -91,7 +92,11 @@ export async function activateDueScheduledDrops() {
       [String(ACTIVATE_GRACE_HOURS), String(GO_LIVE_LEAD_MINUTES)]);
     // The UPDATE is atomic, so only the caller that actually flipped the drop
     // gets a row back: exactly one push, however many requests race here.
-    for (const d of (r && r.rows) || []) notifyDropLive(d, 'schedule');
+    for (const d of (r && r.rows) || []) {
+      // Freeze the email list size on the drop as it goes out (for sell-through).
+      void saveDropListSize(d.id);
+      notifyDropLive(d, 'schedule');
+    }
   } catch (e) { console.error('[activateDueScheduledDrops]', e); }
 }
 

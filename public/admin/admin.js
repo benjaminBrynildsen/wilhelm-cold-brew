@@ -2145,7 +2145,8 @@ async function showOrders() {
 
     // ── Sell-through ─────────────────────────────────────────────────────────
     // Bottles sold ÷ the email list size when the drop went out. Four numbers for
-    // the drop being viewed, then every drop side by side, newest first.
+    // the drop being viewed, then every drop side by side, newest first. Lives in
+    // its own "Sell-through" sub-tab, the last one on the Orders page.
     const stHtml = (() => {
       const all = (sellThrough && sellThrough.drops) || [];
       if (!sellThrough) return '<h3 style="margin-top:0">Sell-through</h3><div class="note" style="margin-bottom:22px">Couldn’t load sell-through.</div>';
@@ -2209,7 +2210,7 @@ async function showOrders() {
 
     // Sub-tabs — the Orders page is long, so split it into sections you can jump
     // to. Toggled by show/hide (below), so every section stays wired.
-    const SUBS = [['summary', 'Summary'], ['orders', 'Orders'], ['refunds', 'Refunds'], ['shipping', 'Shipping'], ['batches', 'Batches'], ['races', '🏁 Races']];
+    const SUBS = [['summary', 'Summary'], ['orders', 'Orders'], ['refunds', 'Refunds'], ['shipping', 'Shipping'], ['batches', 'Batches'], ['races', '🏁 Races'], ['sellthrough', 'Sell-through']];
     if (!SUBS.some(([k]) => k === state.ordersSub)) state.ordersSub = 'summary';
     const dsp = (k) => (state.ordersSub === k ? '' : 'none');
     const subBar = `<div class="winbar osubbar" style="margin:2px 0 16px">${SUBS.map(([k, l]) =>
@@ -2236,7 +2237,6 @@ async function showOrders() {
       </div>
       ${subBar}
       <div class="osec" data-sec="summary" style="display:${dsp('summary')}">
-      ${stHtml}
       <div class="cards">
         <div class="card"><div class="k">Paid orders${scoped ? ' (this drop)' : ''}</div><div class="v">${num(o.paid)}</div></div>
         <div class="card"><div class="k">Revenue${scoped ? ' (this drop)' : ''}</div><div class="v">${money(o.revenueCents)}</div></div>
@@ -2416,6 +2416,10 @@ async function showOrders() {
       </div>
       <div class="osec" data-sec="races" style="display:${dsp('races')}">
       ${renderRaces(speed)}
+      </div>
+
+      <div class="osec" data-sec="sellthrough" style="display:${dsp('sellthrough')}">
+      ${stHtml}
       </div>
 
       <div class="osec" data-sec="batches" style="display:${dsp('batches')}">

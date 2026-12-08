@@ -706,6 +706,29 @@ export function mountAdmin(app) {
   // midnight requests all kicking off the rebuild at once.
   let overviewDailyCache = { key: '', hourFrag: null, boundary: null, byDay: null };
   let overviewDailyRefreshing = false;
+  let overviewDailyBuilding = null;   // { key, build } while the cold history build is running
+  // The frozen history is also kept in the settings table, so a restart (every
+  // deploy) picks it up instead of rescanning every event since launch — that
+  // rescan on the first admin load after a deploy is what stalled the database.
+  // Only the plain view is kept (no hour-of-day slice).
+  const OVERVIEW_HISTORY_KEY = 'overview_daily_history';
+  let overviewHistoryLoad = null;
+  const loadOverviewHistory = () => (overviewHistoryLoad = overviewHistoryLoad || (async () => {
+    try {
+      const v = (await q(`SELECT value FROM settings WHERE key = $1`, [OVERVIEW_HISTORY_KEY])).rows[0]?.value;
+      const boundary = v && v.boundary ? new Date(v.boundary) : null;
+      if (v && v.byDay && boundary && !isNaN(boundary) && !overviewDailyCache.byDay) {
+        overviewDailyCache = { key: '|' + boundary.toISOString(), hourFrag: '', boundary, byDay: v.byDay };
+      }
+    } catch (e) { console.warn('[overview] could not load the saved daily history:', e?.message || e); }
+  })());
+  const saveOverviewHistory = (c) => {
+    if (!c || c.hourFrag !== '' || !c.byDay || !c.boundary) return;
+    q(`INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, now())
+       ON CONFLICT (key) DO UPDATE SET value = $2, updated_at = now()`,
+      [OVERVIEW_HISTORY_KEY, JSON.stringify({ boundary: new Date(c.boundary).toISOString(), byDay: c.byDay })])
+      .catch((e) => console.warn('[overview] could not save the daily history:', e?.message || e));
+  };
   // Traffic tab's fixed-window view/visitor cards (24h/7d/30d/all-time) scan the
   // whole page_views table; they move slowly, so a short cache keeps the tab
   // snappy without noticeably stale numbers.
@@ -1064,6 +1087,8 @@ export function mountAdmin(app) {
         // starts (normally today's midnight).
         let liveFrom = todayFrom;
         let histByDay;
+        // After a restart, pick up the history saved before it (plain view only).
+        if (!overviewDailyCache.byDay && hourFrag === '') await loadOverviewHistory();
         if (overviewDailyCache.key === histKey) {
           histByDay = overviewDailyCache.byDay;                 // fresh cache hit
         } else {
@@ -1081,15 +1106,30 @@ export function mountAdmin(app) {
                 try {
                   const fresh = await slice('created_at < $1', [todayFrom]);
                   overviewDailyCache = { key: histKey, hourFrag, boundary: todayFrom, byDay: fresh };
+                  saveOverviewHistory(overviewDailyCache);
                 } catch (e) { console.error('[overview] daily history refresh failed', e); }
                 finally { overviewDailyRefreshing = false; }
               })();
             }
           } else {
             // Cold cache (process start) or an hour slice we've never computed —
-            // nothing usable to serve, so build the history synchronously.
-            histByDay = await slice('created_at < $1', [todayFrom]);
-            overviewDailyCache = { key: histKey, hourFrag, boundary: todayFrom, byDay: histByDay };
+            // nothing usable to serve, so build the history now. This is the
+            // heaviest thing the admin does (every event since launch), so it is
+            // built ONCE: requests that arrive while it is running wait for the
+            // same build instead of each starting their own. Without this, every
+            // reload or second device after a deploy started another full scan,
+            // and a handful of them could stall the database for minutes.
+            if (!overviewDailyBuilding || overviewDailyBuilding.key !== histKey) {
+              const build = slice('created_at < $1', [todayFrom]).then((byDay) => {
+                overviewDailyCache = { key: histKey, hourFrag, boundary: todayFrom, byDay };
+                saveOverviewHistory(overviewDailyCache);
+                return byDay;
+              });
+              const entry = { key: histKey, build };
+              overviewDailyBuilding = entry;
+              build.catch(() => {}).finally(() => { if (overviewDailyBuilding === entry) overviewDailyBuilding = null; });
+            }
+            histByDay = await overviewDailyBuilding.build;
           }
         }
         const byDay = { ...histByDay, ...(await slice('created_at >= $1', [liveFrom])) };

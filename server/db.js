@@ -355,6 +355,10 @@ export async function ensureSchema() {
     ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size        INTEGER;
     ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_at     TIMESTAMPTZ;
     ALTER TABLE drops ADD COLUMN IF NOT EXISTS list_size_manual BOOLEAN NOT NULL DEFAULT FALSE;
+    -- Buy-page announcement for this batch ("all orders ship Tuesday the 5th").
+    -- Shown on the buy page only while banner_on is true and there is text.
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS banner_on   BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE drops ADD COLUMN IF NOT EXISTS banner_text TEXT;
 
     -- Orders against a drop. status: pending (checkout created) | paid | failed | refunded.
     CREATE TABLE IF NOT EXISTS orders (

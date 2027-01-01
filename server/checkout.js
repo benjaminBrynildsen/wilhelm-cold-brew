@@ -314,11 +314,30 @@ export async function insertPendingOrder(dropId, totalQty, variant, a) {
   return r.rows[0].id;
 }
 
+// A batch's buy-page announcement, as plain text: control characters removed,
+// runs of spaces collapsed, at most two line breaks in a row, and capped. It is
+// always shown as text (never HTML), so nothing typed here can inject markup.
+export const BANNER_MAX = 240;
+export function tidyBannerText(v) {          // tidied, not yet capped (so "too long" can be reported)
+  return String(v == null ? '' : v)
+    .replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
+    .replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+export function cleanBannerText(v) { return tidyBannerText(v).slice(0, BANNER_MAX).trim(); }
+// The text to show for a drop row, or null when the banner is off or empty.
+export function dropBanner(d) {
+  if (!d || d.banner_on !== true) return null;
+  return cleanBannerText(d.banner_text) || null;
+}
+
 // What the buy page needs to render a purchasable drop. One shape for the real
 // storefront (/api/drop/current) and the admin preview, so they can't drift.
 function buyableShape(d, nextDropAt, nextBatch) {
   return {
     available: true, phase: 'live', dropId: d.id, name: d.name,
+    // This batch's announcement ("all orders ship Tuesday the 5th"), or null.
+    banner: dropBanner(d),
     priceCents: d.price_cents, remaining: d.remaining,
     maxPerOrder: Math.min(MAX_PER_ORDER, d.remaining),
     tastingNotes: d.tasting_notes || null,

@@ -127,6 +127,10 @@
   <script src="/meta-pixel.js" async></script>
 </head>
 <body class="buy-page">
+  <!-- This batch's announcement, set per batch in the admin (Orders → Batches): a
+       thin full-width bar across the very top. Hidden unless one is switched on.
+       Filled as plain text by buy.js. -->
+  <div class="buy-topbar" id="buy-banner" role="note" hidden><span id="buy-banner-text"></span></div>
   <section class="hero" id="top">
     <a class="hero-logo" href="/" aria-label="Wilhelm Cold Brew">
       <img src="/drink/assets/wilhelm-circle.png" alt="Wilhelm Cold Brew" width="56" height="56"/>
@@ -178,11 +182,6 @@
       <div class="batch-head">
         <div class="batch-num" id="batch-num">This week's drop</div>
         <button class="notes-btn" id="notes-btn" type="button">✦&nbsp; Tasting Notes &nbsp;✦</button>
-      </div>
-      <!-- This batch's announcement, set per batch in the admin (Orders → Batches).
-           Hidden unless one is switched on. Filled as plain text by buy.js. -->
-      <div class="buy-banner" id="buy-banner" role="note" hidden>
-        <span class="bb-mark" aria-hidden="true">✦</span><span class="bb-text" id="buy-banner-text"></span>
       </div>
       <div class="product-image" id="single-image">
         <img src="/drink/assets/bottle-cigars.webp" alt="Pouring Wilhelm Cold Brew over ice beside a box of cigars" width="1000" height="667"/>

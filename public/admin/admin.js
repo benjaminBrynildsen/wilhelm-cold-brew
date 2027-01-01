@@ -2456,7 +2456,7 @@ async function showOrders() {
           <span class="note" id="dbanner-count"></span>
           <span class="note" id="dbanner-msg"></span>
         </div>
-        <div class="note" style="margin-top:6px">Shows under the batch name on the buy page, for this batch only, whether it sells one bottle or two. Plain text. New and duplicated batches start with it off.</div>
+        <div class="note" style="margin-top:6px">Shows as a thin bar across the very top of the buy page, for this batch only, whether it sells one bottle or two. Plain text. New and duplicated batches start with it off.</div>
       </div>
       ${twoBottle ? `<div class="note" style="margin:0 0 8px;color:var(--gold)">This is a two-bottle drop — these drop-level fields don’t apply. Edit each bottle in the <b>Two bottles</b> section below.</div>` : ''}
       <fieldset style="border:0;padding:0;margin:0;min-width:0${twoBottle ? ';opacity:.4' : ''}"${twoBottle ? ' disabled' : ''}>

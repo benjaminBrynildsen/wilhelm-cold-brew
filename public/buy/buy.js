@@ -354,6 +354,9 @@
       if (els.countNum) els.countNum.textContent = d.remaining;
       if (els.countBox) els.countBox.hidden = false;
       state.batchName = d.name || 'Wilhelm Cold Brew';
+      // This batch's announcement, if one is switched on (plain text, never HTML).
+      var bn = document.getElementById('buy-banner'), bt = document.getElementById('buy-banner-text');
+      if (bn && bt) { bt.textContent = d.banner || ''; bn.hidden = !d.banner; document.body.classList.toggle('has-banner', !!d.banner); }
       els.card.hidden = false;
       if (d.multi && d.products && d.products.length) {
         // ── Multi-bottle drop: mixed cart (one card per bottle) ──

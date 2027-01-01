@@ -11,7 +11,7 @@ import { qAdmin as q, adminPool as pool, dbStats, q as qSite } from './db.js';
 import { getBanditReport, bustBanditCache, BANDIT_DEFAULTS } from './bandit.js';
 import { syncInbox, inboxSyncState } from './inbox.js';
 import { mailReady, sendBulk, sendWelcome, sendShippingNotice, renderShippingEmail, renderShippingEmailWith, getShipTemplate, SHIP_EMAIL_DEFAULTS } from './mailer.js';
-import { getShippingFromStripe, activateDueScheduledDrops, payments, SHIP_CENTS, previewDropPayload, notifyDropLive, nextFridayNineCentral } from './checkout.js';
+import { getShippingFromStripe, activateDueScheduledDrops, payments, SHIP_CENTS, previewDropPayload, notifyDropLive, nextFridayNineCentral, cleanBannerText, tidyBannerText, BANNER_MAX } from './checkout.js';
 import { mcConfigured, mcKeyProblem, mcLists, mcListId, mcMembers, mcEnsureMember, mcMarkUnsubscribed, mcSubscribeSms, mcSubscribeSmsVerified, mcConfigSummary, mcGetMemberSms, mcPushSignup, mcPushUnsubscribe, isDropDayHold } from './mailchimp.js';
 import { smsConfigured, smsCanSchedule, reachableNumbers, sendOne, broadcast, isUsMobile } from './sms.js';
 import { normalizePhone } from './util.js';
@@ -440,6 +440,7 @@ export function mountAdmin(app) {
   const BOT_WRITES = [
     { method: 'POST', re: /^\/api\/admin\/drops$/ },                           // schedule a new drop (always 'scheduled')
     { method: 'POST', re: /^\/api\/admin\/drops\/\d+\/rename$/ },              // rename (safe on any status)
+    { method: 'POST', re: /^\/api\/admin\/drops\/\d+\/banner$/ },              // buy-page announcement: on/off + text (any status)
     { method: 'POST', re: /^\/api\/admin\/drops\/\d+\/opens$/, noLive: true }, // reschedule
     { method: 'POST', re: /^\/api\/admin\/drops\/\d+\/price$/, noLive: true },
     { method: 'POST', re: /^\/api\/admin\/drops\/\d+\/cap$/, noLive: true },
@@ -514,6 +515,7 @@ export function mountAdmin(app) {
       writes: [
         { method: 'POST', path: '/api/admin/drops', body: { name: 'string', priceCents: 'int', bottleCap: 'int', opensAt: 'ISO UTC (optional)', tastingNotes: 'string (optional)' }, note: "Creates the drop as 'scheduled'. You go live manually." },
         { method: 'POST', path: '/api/admin/drops/:id/rename', body: { name: 'string' } },
+        { method: 'POST', path: '/api/admin/drops/:id/banner', body: { on: 'boolean (optional)', text: 'string, plain text, max 240 chars (optional)' }, note: 'Buy-page announcement for this batch. Send either field or both. Shown only while on is true and text is not empty; allowed while the drop is live. Read the current value from GET /api/admin/drops (banner_on, banner_text).' },
         { method: 'POST', path: '/api/admin/drops/:id/opens', body: { opensAt: 'ISO UTC (empty clears)' }, note: 'Reschedule. Not allowed while the drop is live.' },
         { method: 'POST', path: '/api/admin/drops/:id/price', body: { priceCents: 'int' }, note: 'Not allowed while live.' },
         { method: 'POST', path: '/api/admin/drops/:id/cap', body: { bottleCap: 'int' }, note: 'Not allowed while live.' },
@@ -4634,6 +4636,7 @@ export function mountAdmin(app) {
       const rows = (await q(
         `SELECT d.id, d.name, d.price_cents, d.bottle_cap, d.opens_at, d.status, d.created_at,
                 d.tasting_notes, d.origin, d.varietal, d.elevation, d.roast, d.image,
+                d.banner_on, d.banner_text,
                 (SELECT COALESCE(SUM(o.quantity),0)::int FROM orders o WHERE o.drop_id = d.id AND o.status='paid') AS sold
            FROM drops d ORDER BY d.created_at DESC LIMIT 50`)).rows;
       // Attach each drop's bottles (two-bottle prototype). Empty = single-product.
@@ -4688,6 +4691,35 @@ export function mountAdmin(app) {
       }
       res.json({ ok: true });
     } catch (e) { console.error('[drops/status]', e); res.status(500).json({ error: e.message }); }
+  });
+
+  // The buy-page announcement for one batch: a switch and a short message, e.g.
+  // "Due to the holidays, all orders ship Tuesday the 5th." Shown on the buy page
+  // (one- and two-bottle drops alike) only while it is on AND has text. Can be
+  // changed at any time, including while the drop is live — that is the point of
+  // an announcement. Send either field or both: { on: true|false, text: "…" }.
+  app.post('/api/admin/drops/:id/banner', async (req, res) => {
+    if (!requireAdmin(req, res)) return;
+    try {
+      const id = parseInt(req.params.id, 10);
+      if (!(id > 0)) return res.status(400).json({ error: 'bad drop id' });
+      const b = req.body || {};
+      const hasOn = b.on !== undefined && b.on !== null, hasText = b.text !== undefined && b.text !== null;
+      if (!hasOn && !hasText) return res.status(400).json({ error: 'send "on" (true/false), "text", or both' });
+      if (hasOn && typeof b.on !== 'boolean') return res.status(400).json({ error: '"on" must be true or false' });
+      if (hasText && typeof b.text !== 'string') return res.status(400).json({ error: '"text" must be a string' });
+      // Too long is refused rather than silently cut off mid-sentence.
+      if (hasText && tidyBannerText(b.text.slice(0, 5000)).length > BANNER_MAX) {
+        return res.status(400).json({ error: `the announcement is too long — keep it to ${BANNER_MAX} characters or fewer` });
+      }
+      const cur = (await q(`SELECT banner_on, banner_text FROM drops WHERE id = $1`, [id])).rows[0];
+      if (!cur) return res.status(404).json({ error: 'no such drop' });
+      const text = cleanBannerText(hasText ? b.text : cur.banner_text);
+      const on = hasOn ? b.on : cur.banner_on === true;
+      if (on && !text) return res.status(400).json({ error: 'write the announcement before switching the banner on' });
+      await q(`UPDATE drops SET banner_on = $1, banner_text = $2 WHERE id = $3`, [on, text || null, id]);
+      res.json({ ok: true, banner: { on, text: text || '' } });
+    } catch (e) { console.error('[drops/banner]', e); res.status(500).json({ error: e.message }); }
   });
 
   // Rename a drop at any time (incl. while live) — the buy page batch number

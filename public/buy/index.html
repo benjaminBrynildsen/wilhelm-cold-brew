@@ -127,6 +127,10 @@
   <script src="/meta-pixel.js" async></script>
 </head>
 <body class="buy-page">
+  <!-- This batch's announcement, set per batch in the admin (Orders → Batches): a
+       thin full-width bar across the very top. Hidden unless one is switched on.
+       Filled as plain text by buy.js. -->
+  <div class="buy-topbar" id="buy-banner" role="note" hidden><span id="buy-banner-text"></span></div>
   <section class="hero" id="top">
     <a class="hero-logo" href="/" aria-label="Wilhelm Cold Brew">
       <img src="/drink/assets/wilhelm-circle.png" alt="Wilhelm Cold Brew" width="56" height="56"/>

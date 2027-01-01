@@ -43,7 +43,7 @@ The ones a bot will actually use:
 | `GET /api/admin/funnel?win=` | Funnel conversion for the window, with by-variant breakdown |
 | `GET /api/admin/traffic?win=` | Page views + unique visitors |
 | `GET /api/admin/orders?dropId=` | Paid count, revenue, order list with per-bottle line items (omit `dropId` = all-time) |
-| `GET /api/admin/drops` | Every drop: name, status, `opens_at`, sold/cap, price, products |
+| `GET /api/admin/drops` | Every drop: name, status, `opens_at`, sold/cap, price, products, and its buy-page announcement (`banner_on`, `banner_text`) |
 | `GET /api/admin/subscribers?limit=` | Subscriber list (email, variant, source, country, signup time). **No phone numbers** — those come from the SMS endpoints below |
 | `GET /api/admin/sms/contacts` | **All** current SMS opt-ins as JSON. Add `?since=YYYY-MM-DD` for only **new** opt-ins on/after that date. Each call is logged (see `/sms/pulls`) |
 | `GET /api/admin/sms/pulls?limit=` | **Records of SMS pulls** — when, by whom (bot/admin), all-vs-since, and how many returned |
@@ -70,6 +70,7 @@ Other `GET /api/admin/*` endpoints are readable too; the above are the useful da
 |---|---|---|
 | `POST /api/admin/drops` | `{name, priceCents, bottleCap, opensAt?, tastingNotes?}` | Creates as **scheduled**; you go live manually |
 | `POST /api/admin/drops/:id/rename` | `{name}` | |
+| `POST /api/admin/drops/:id/banner` | `{on?, text?}` | **Buy-page announcement for one batch**, e.g. `{"on": true, "text": "Due to the holidays, all orders ship Tuesday the 5th."}`. Send either field or both: `{"on": false}` hides it and keeps the text; `{"text": "…"}` changes the wording and leaves the switch alone. Plain text, 240 characters max (longer is refused, not cut). Switching on with no text is refused. Shown only while on with text, on one- and two-bottle drops. **Allowed while the drop is live.** A duplicated drop starts with it off and blank. |
 | `POST /api/admin/drops/:id/opens` | `{opensAt}` (empty clears) | Reschedule · not while live |
 | `POST /api/admin/drops/:id/price` | `{priceCents}` | not while live |
 | `POST /api/admin/drops/:id/cap` | `{bottleCap}` | not while live |

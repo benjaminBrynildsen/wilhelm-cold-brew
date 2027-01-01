@@ -50,6 +50,8 @@ const money = (c) => (c == null ? '—' : '$' + (c / 100).toFixed(2));
 const SOURCE_NAMES = { drinkup: 'Drink Up • X Profile link', join: 'Join • X replies', fb_bio: 'Drink Up • Facebook Profile link', ig_bio: 'Drink Up • Instagram Profile link', drinkup_direct: 'Drink Up • typed or unknown' };
 const srcName = (s) => SOURCE_NAMES[String(s || '').toLowerCase()] || s;
 
+const BANNER_MAX = 240;   // buy-page announcement length cap (matches the server)
+
 async function api(path, opts) {
   const r = await fetch(path, Object.assign({ credentials: 'include' }, opts || {}));
   if (r.status === 401) { state.authed = false; renderLogin(); throw new Error('unauthorized'); }
@@ -2138,7 +2140,7 @@ async function showOrders() {
           <td>${esc(d.name || '(unnamed)')}</td>
           <td class="num">${money(d.price_cents)}</td>
           <td class="num">${num(dropSold(d))}/${num(dropCap(d))}</td>
-          <td>${esc(d.status)}</td>
+          <td>${esc(d.status)}<div class="note" id="dbn-ind-${d.id}" style="white-space:nowrap;color:var(--gold)"${d.banner_on && d.banner_text ? '' : ' hidden'} title="This batch has a buy-page announcement switched on">✦ announcement on</div></td>
           <td>${esc(fmtWhenCT(d.opens_at))}${d.status === 'scheduled' ? `<div class="note">${d.opens_at && new Date(d.opens_at) > new Date() ? 'goes live by itself 30 min earlier' : (d.opens_at ? 'date has passed' : 'draft — no date, stays hidden')}</div>` : ''}</td>
           <td>${dropActions(d)}</td></tr>`).join('')
       : '<tr><td class="note" colspan="6">No drops yet — create one below.</td></tr>';
@@ -2441,6 +2443,20 @@ async function showOrders() {
       <div class="row-actions" style="margin-bottom:8px;align-items:center">
         <label class="note">Editing <select id="editDropSel" style="${FLD_DARK}">${editOpts}</select></label>
         <span class="note">Pick any drop (including a duplicated one) to edit its price, bottles, and tasting card.</span>
+      </div>
+      <div class="bn-box" id="dbanner" data-id="${nd.id}" data-status="${esc(nd.status)}">
+        <div class="bn-head">
+          <div><b>Buy page announcement</b><div class="note">${esc(nd.name || 'This batch')} · <span id="dbanner-state"></span></div></div>
+          <label class="sw" title="Show this announcement on the buy page"><input type="checkbox" id="dbanner-on" ${nd.banner_on && nd.banner_text ? 'checked' : ''}/><span class="sw-track" aria-hidden="true"></span><span class="sw-lbl" id="dbanner-lbl"></span></label>
+        </div>
+        <textarea id="dbanner-text" rows="2" maxlength="${BANNER_MAX}" placeholder="Due to the holidays, all orders will ship Tuesday the 5th." style="width:100%;${FLD_DARK};resize:vertical;line-height:1.45;margin:8px 0 0">${esc(nd.banner_text || '')}</textarea>
+        <div class="row-actions" style="margin-top:8px;align-items:center;gap:8px;flex-wrap:wrap">
+          <button class="btn" id="dbanner-save">Save announcement</button>
+          <a class="btn ghost" href="/buy-preview?drop=${nd.id}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;text-decoration:none">Preview</a>
+          <span class="note" id="dbanner-count"></span>
+          <span class="note" id="dbanner-msg"></span>
+        </div>
+        <div class="note" style="margin-top:6px">Shows as a thin bar across the very top of the buy page, for this batch only, whether it sells one bottle or two. Plain text. New and duplicated batches start with it off.</div>
       </div>
       ${twoBottle ? `<div class="note" style="margin:0 0 8px;color:var(--gold)">This is a two-bottle drop — these drop-level fields don’t apply. Edit each bottle in the <b>Two bottles</b> section below.</div>` : ''}
       <fieldset style="border:0;padding:0;margin:0;min-width:0${twoBottle ? ';opacity:.4' : ''}"${twoBottle ? ' disabled' : ''}>
@@ -3099,6 +3115,53 @@ async function showOrders() {
     }));
     const editSel = document.getElementById('editDropSel');
     if (editSel) editSel.addEventListener('change', (e) => { state.editDrop = e.target.value; showOrders(); });
+    // Buy page announcement for the drop being edited: a switch + a short message.
+    // Saved in place (no page reload), so the switch answers straight away.
+    (() => {
+      const box = document.getElementById('dbanner'); if (!box) return;
+      const id = box.dataset.id, live = box.dataset.status === 'live';
+      const on = document.getElementById('dbanner-on'), txt = document.getElementById('dbanner-text');
+      const msg = document.getElementById('dbanner-msg'), cnt = document.getElementById('dbanner-count');
+      const stateEl = document.getElementById('dbanner-state'), lbl = document.getElementById('dbanner-lbl');
+      const drop = dd.drops.find((d) => String(d.id) === String(id)) || {};
+      let saved = { on: !!(drop.banner_on && drop.banner_text), text: drop.banner_text || '' };
+      const paint = () => {
+        lbl.textContent = on.checked ? 'On' : 'Off';
+        cnt.textContent = `${txt.value.length}/${BANNER_MAX}`;
+        const dirty = txt.value.trim() !== saved.text.trim();
+        stateEl.innerHTML = saved.on
+          ? (live ? '<span style="color:var(--good)">● Showing on the buy page now</span>' : 'On — will show as soon as this batch is live')
+          : 'Off — not shown';
+        if (dirty) stateEl.innerHTML += ' <span style="color:var(--gold)">· unsaved changes</span>';
+        const ind = document.getElementById('dbn-ind-' + id); if (ind) ind.hidden = !saved.on;
+      };
+      const save = async (wantOn) => {
+        msg.textContent = 'Saving…';
+        try {
+          const r = await api(`/api/admin/drops/${id}/banner`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: wantOn, text: txt.value }),
+          });
+          saved = { on: !!r.banner.on, text: r.banner.text || '' };
+          drop.banner_on = saved.on; drop.banner_text = saved.text;
+          txt.value = saved.text; on.checked = saved.on;
+          msg.textContent = saved.on ? (live ? 'Saved ✓ — it’s on the buy page' : 'Saved ✓') : 'Saved ✓ — banner is off';
+        } catch (e) {
+          on.checked = saved.on;   // put the switch back where it really is
+          msg.textContent = 'Not saved: ' + String(e.message || e).replace(/^HTTP \d+ \((.*)\)$/, '$1');
+        }
+        paint();
+      };
+      on.addEventListener('change', () => {
+        if (on.checked && !txt.value.trim()) { on.checked = false; msg.textContent = 'Write the announcement first, then switch it on.'; txt.focus(); paint(); return; }
+        save(on.checked);
+      });
+      document.getElementById('dbanner-save').addEventListener('click', () => {
+        // Clearing the text also switches the banner off (there is nothing to show).
+        save(on.checked && !!txt.value.trim());
+      });
+      txt.addEventListener('input', () => { msg.textContent = ''; paint(); });
+      paint();
+    })();
     const notesSave = document.getElementById('dnotes-save');
     if (notesSave) notesSave.addEventListener('click', async () => {
       const msg = document.getElementById('dnotes-msg');

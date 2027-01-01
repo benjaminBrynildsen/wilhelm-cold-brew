@@ -46,6 +46,15 @@ jobs:
             curl -sS -o f.tmp "$B$p"; echo "BUILD $p bytes=$(wc -c < f.tmp) sha=$(sha256sum f.tmp | cut -c1-16)"
           done
           curl -sS -A "$UA" -o d.html "$B/drink/?preview=1"; echo "DRINK_CONSENT_BOXES=$(grep -c 'sms-consent-box' d.html || true)"
+          # Buy-page announcement bar (read-only): is the new page, stylesheet and
+          # admin route live, and what does the public drop endpoint say right now?
+          for p in /buy/index.html /store.css; do
+            curl -sS -o f.tmp "$B$p"; echo "BUILD $p bytes=$(wc -c < f.tmp) sha=$(sha256sum f.tmp | cut -c1-16)"
+          done
+          curl -sS -A "$UA" -o b.html "$B/buy/?preview=1"; echo "BUY_BANNER_SLOT=$(grep -c 'id="buy-banner"' b.html || true)"
+          curl -sS -o s.css "$B/store.css"; echo "TOPBAR_CSS=$(grep -c 'buy-topbar' s.css || true)"
+          echo "BANNER_ROUTE_NO_LOGIN=$(curl -sS -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"on":false}' "$B/api/admin/drops/1/banner") (401 = route is live and locked; 404 = not deployed)"
+          curl -sS -A "$UA" "$B/api/drop/current" | python3 -c "import json,sys; j=json.load(sys.stdin); print('DROP_CURRENT phase=%s available=%s has_banner_field=%s banner_showing=%s multi=%s' % (j.get('phase'), j.get('available'), 'banner' in j, bool(j.get('banner')), j.get('multi')))" || echo "DROP_CURRENT unreadable"
       - name: security exposure scan (read-only; prints status + size only, never contents)
         if: ${{ inputs.mode == 'security' }}
         run: |
